@@ -2,16 +2,42 @@ import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n/I18nContext';
 
-const navItems = [
-  { to: '/', end: true, key: 'dashboard' as const },
-  { to: '/devices', end: false, key: 'devices' as const },
-  { to: '/users', end: false, key: 'users' as const },
-  { to: '/approvals', end: false, key: 'approvals' as const },
-  { to: '/providers', end: false, key: 'providers' as const },
-  { to: '/roles', end: false, key: 'roles' as const },
-  { to: '/security', end: false, key: 'security' as const },
-  { to: '/audit', end: false, key: 'audit' as const },
-  { to: '/updates', end: false, key: 'updates' as const },
+type NavKey =
+  | 'dashboard'
+  | 'approvals'
+  | 'devices'
+  | 'users'
+  | 'providers'
+  | 'roles'
+  | 'security'
+  | 'audit'
+  | 'updates';
+
+const sections: { titleKey: 'ops' | 'directory' | 'system'; items: { to: string; end?: boolean; key: NavKey }[] }[] = [
+  {
+    titleKey: 'ops',
+    items: [
+      { to: '/', end: true, key: 'dashboard' },
+      { to: '/approvals', key: 'approvals' },
+      { to: '/devices', key: 'devices' },
+    ],
+  },
+  {
+    titleKey: 'directory',
+    items: [
+      { to: '/users', key: 'users' },
+      { to: '/providers', key: 'providers' },
+      { to: '/roles', key: 'roles' },
+    ],
+  },
+  {
+    titleKey: 'system',
+    items: [
+      { to: '/security', key: 'security' },
+      { to: '/audit', key: 'audit' },
+      { to: '/updates', key: 'updates' },
+    ],
+  },
 ];
 
 export function Layout() {
@@ -23,35 +49,34 @@ export function Layout() {
       <aside className="sidebar">
         <div className="sidebar-brand">
           <strong>{t.app.name}</strong>
-          <span>{t.app.tagline}</span>
+          <span>{t.app.console}</span>
         </div>
         <nav>
-          {navItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
-            >
-              {t.nav[item.key]}
-            </NavLink>
+          {sections.map((section) => (
+            <div className="nav-section" key={section.titleKey}>
+              <div className="nav-section-title">{t.navSections[section.titleKey]}</div>
+              {section.items.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+                >
+                  {t.nav[item.key]}
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
         <div className="sidebar-footer">
-          <SidebarUser email={admin?.email} />
+          {admin?.email ? (
+            <div style={{ fontSize: '0.74rem', opacity: 0.8, wordBreak: 'break-all' }}>{admin.email}</div>
+          ) : null}
           <div className="lang-toggle">
-            <button
-              type="button"
-              className={locale === 'ru' ? 'active' : ''}
-              onClick={() => setLocale('ru')}
-            >
+            <button type="button" className={locale === 'ru' ? 'active' : ''} onClick={() => setLocale('ru')}>
               RU
             </button>
-            <button
-              type="button"
-              className={locale === 'en' ? 'active' : ''}
-              onClick={() => setLocale('en')}
-            >
+            <button type="button" className={locale === 'en' ? 'active' : ''} onClick={() => setLocale('en')}>
               EN
             </button>
           </div>
@@ -64,12 +89,5 @@ export function Layout() {
         <Outlet />
       </main>
     </div>
-  );
-}
-
-function SidebarUser({ email }: { email?: string }) {
-  if (!email) return null;
-  return (
-    <div style={{ fontSize: '0.78rem', opacity: 0.85, wordBreak: 'break-all' }}>{email}</div>
   );
 }

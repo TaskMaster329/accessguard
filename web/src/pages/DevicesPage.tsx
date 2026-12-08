@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, ApiError } from '../api/api';
 import type { Device, DeviceStatus } from '../api/types';
 import { ErrorBanner } from '../components/ErrorBanner';
@@ -19,9 +19,10 @@ const STATUSES: (DeviceStatus | '')[] = [
 
 export function DevicesPage() {
   const { t } = useI18n();
+  const [params] = useSearchParams();
   const [items, setItems] = useState<Device[]>([]);
   const [q, setQ] = useState('');
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(params.get('status') || '');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);

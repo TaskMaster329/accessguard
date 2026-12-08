@@ -92,7 +92,7 @@ export function LoginPage() {
             {submitting ? t.common.loading : t.login.submit}
           </button>
         </form>
-        <p style={{ marginTop: '1rem', fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
+        <p className="muted" style={{ marginTop: '1rem', fontSize: '0.8rem' }}>
           {t.login.hint}
         </p>
       </div>
