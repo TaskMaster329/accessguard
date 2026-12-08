@@ -35,6 +35,9 @@ After install:
 | Updates | UI → Updates (or Hard update) |
 | Manual update | `sudo /opt/accessguard/scripts/manual-update.sh` |
 | Hard update | `sudo /opt/accessguard/scripts/hard-update.sh` |
+| Fix script +x | `sudo bash /opt/accessguard/scripts/fix-perms.sh` |
+
+Shell scripts are marked executable in git (`100755`). After checkout on Windows/WSL the bit can be lost — `install.sh`, `apply-update.sh` and `manual-update.sh` call `fix-perms.sh` automatically.
 
 ## Updates
 

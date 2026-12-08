@@ -15,6 +15,10 @@ mkdir -p "$ROOT/data" "$BACKUP_DIR"
 exec >>"$LOG" 2>&1
 
 fix_script_perms() {
+  if [[ -x "$ROOT/scripts/fix-perms.sh" ]] || [[ -f "$ROOT/scripts/fix-perms.sh" ]]; then
+    bash "$ROOT/scripts/fix-perms.sh" || true
+    return 0
+  fi
   local dir="${1:-$ROOT/scripts}"
   if [[ -d "$dir" ]]; then
     chmod a+x "$dir"/*.sh 2>/dev/null || true

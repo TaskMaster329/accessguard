@@ -47,6 +47,9 @@ need_root
 [[ -d "$ROOT/.git" ]] || { echo "Not a git install under ${ROOT}" >&2; exit 1; }
 [[ -f "$DEPLOY/.env" ]] || { echo "Missing ${DEPLOY}/.env" >&2; exit 1; }
 
+# Ensure scripts are executable before applying (git checkout may drop +x).
+bash "$ROOT/scripts/fix-perms.sh" 2>/dev/null || chmod a+x "$ROOT/scripts"/*.sh 2>/dev/null || true
+
 TAG=""
 if [[ -n "$REQUESTED" ]]; then
   TAG="$(normalize_tag "$REQUESTED")"

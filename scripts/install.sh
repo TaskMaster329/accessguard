@@ -197,6 +197,8 @@ step_sources() {
     ok_step "Downloaded (${REPO_REF})"
   fi
   mkdir -p "$INSTALL_DIR/data/updates" "$INSTALL_DIR/backups"
+  # Git on Windows/WSL often checks out *.sh without +x — restore immediately.
+  bash "$INSTALL_DIR/scripts/fix-perms.sh" || chmod a+x "$INSTALL_DIR/scripts"/*.sh 2>/dev/null || true
   if [[ -d "$INSTALL_DIR/.git" ]]; then
     git -C "$INSTALL_DIR" rev-parse HEAD > "$INSTALL_DIR/data/installed.commit" || true
     chmod 0664 "$INSTALL_DIR/data/installed.commit" 2>/dev/null || true
@@ -260,15 +262,7 @@ step_config() {
 
 step_service() {
   begin_step "Registering system service"
-  chmod 0755 \
-    "$INSTALL_DIR/scripts/systemd-exec.sh" \
-    "$INSTALL_DIR/scripts/apply-update.sh" \
-    "$INSTALL_DIR/scripts/manual-update.sh" \
-    "$INSTALL_DIR/scripts/hard-update.sh" \
-    "$INSTALL_DIR/scripts/ensure-tls-cert.sh" \
-    "$INSTALL_DIR/scripts/backup.sh" \
-    "$INSTALL_DIR/scripts/restore.sh" \
-    "$INSTALL_DIR/scripts/install.sh" 2>/dev/null || true
+  bash "$INSTALL_DIR/scripts/fix-perms.sh" || chmod a+x "$INSTALL_DIR/scripts"/*.sh 2>/dev/null || true
   install -m 0644 "$INSTALL_DIR/packaging/systemd/accessguard.service" /etc/systemd/system/accessguard.service
   install -m 0644 "$INSTALL_DIR/packaging/systemd/accessguard-update.service" /etc/systemd/system/accessguard-update.service
   install -m 0644 "$INSTALL_DIR/packaging/systemd/accessguard-update.path" /etc/systemd/system/accessguard-update.path
