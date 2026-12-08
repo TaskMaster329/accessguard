@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../api/api';
-import type { User } from '../api/types';
+import type { TelegramProbeResult, User } from '../api/types';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { PageHeader } from '../components/PageHeader';
 import { StatusBadge } from '../components/StatusBadge';
@@ -19,6 +19,8 @@ export function UsersPage() {
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [telegramChatId, setTelegramChatId] = useState('');
+  const [probeUserId, setProbeUserId] = useState<string | null>(null);
+  const [probeResult, setProbeResult] = useState<TelegramProbeResult | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -91,6 +93,30 @@ export function UsersPage() {
     }
   }
 
+  async function runTelegramTest(user: User) {
+    setError(null);
+    setProbeUserId(user.id);
+    setProbeResult(null);
+    try {
+      const res = await api.users.telegramTest(user.id);
+      setProbeResult(res);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t.errors.network);
+      setProbeResult(null);
+    } finally {
+      setProbeUserId(null);
+    }
+  }
+
+  function probeLabel(res: TelegramProbeResult): string {
+    if (res.status === 'answered') {
+      const btn = res.action === 'ok' ? '✅ OK' : res.action === 'fail' ? '❌ Fail' : res.action || '';
+      return `${t.users.telegramTestOk}${btn ? ` · ${btn}` : ''} · ${res.elapsed_ms}ms`;
+    }
+    if (res.status === 'timeout') return `${t.users.telegramTestTimeout} · ${res.elapsed_ms}ms`;
+    return `${t.users.telegramTestFail}${res.message ? `: ${res.message}` : ''} · ${res.elapsed_ms}ms`;
+  }
+
   return (
     <div className="page">
       <PageHeader
@@ -114,6 +140,15 @@ export function UsersPage() {
         }
       />
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
+
+      {probeUserId ? (
+        <div className="alert alert-success">{t.users.telegramTestWaiting}</div>
+      ) : null}
+      {probeResult ? (
+        <div className={`alert ${probeResult.ok ? 'alert-success' : 'alert-error'}`}>
+          {probeLabel(probeResult)}
+        </div>
+      ) : null}
 
       {showCreate ? (
         <div className="card">
@@ -167,7 +202,7 @@ export function UsersPage() {
             {t.common.search}
           </button>
         </div>
-        {loading ? <p>{t.common.loading}</p> : null}
+        {loading ? <p className="muted">{t.common.loading}</p> : null}
         <div className="table-wrap">
           <table className="data-table">
             <thead>
@@ -195,6 +230,16 @@ export function UsersPage() {
                       <button type="button" className="btn btn-sm btn-secondary" onClick={() => startEdit(u)}>
                         {t.common.edit}
                       </button>
+                      {u.telegram_chat_id ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={probeUserId !== null}
+                          onClick={() => void runTelegramTest(u)}
+                        >
+                          {probeUserId === u.id ? '…' : t.users.telegramTest}
+                        </button>
+                      ) : null}
                       {u.status !== 'deleted' ? (
                         <button
                           type="button"

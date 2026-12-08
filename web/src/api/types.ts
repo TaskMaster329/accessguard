@@ -31,17 +31,60 @@ export interface LoginResponse {
   admin: AdminProfile;
 }
 
+export interface DashboardDeviceRow {
+  id: string;
+  name: string;
+  hostname: string;
+  os_family: string;
+  status: string;
+  agent_version?: string;
+  last_seen_at?: string | null;
+}
+
+export interface DashboardApprovalRow {
+  id: string;
+  status: string;
+  auth_type: string;
+  source_ip: string;
+  expires_at?: string;
+  created_at?: string;
+  decided_at?: string | null;
+  device_id?: string;
+  device_name: string;
+  username?: string;
+  domain?: string;
+  telegram_chat_id?: string;
+}
+
+export interface DashboardUserRow {
+  id: string;
+  username: string;
+  domain: string;
+  display_name: string;
+  telegram_chat_id?: string;
+  status: string;
+  updated_at?: string;
+}
+
 export interface DashboardStats {
   devices_total: number;
   devices_pending: number;
+  devices_online?: number;
   devices_offline: number;
   users_total: number;
+  users_active?: number;
   approvals_pending: number;
   approvals_approved_24h: number;
   approvals_denied_24h: number;
   audit_events_24h: number;
   approvals_by_hour?: { hour: string; approved: number; denied: number }[];
   devices_by_status?: { status: string; count: number }[];
+  online_devices?: DashboardDeviceRow[];
+  pending_devices?: DashboardDeviceRow[];
+  offline_devices?: DashboardDeviceRow[];
+  pending_approvals?: DashboardApprovalRow[];
+  users?: DashboardUserRow[];
+  recent_decisions?: DashboardApprovalRow[];
 }
 
 export interface Device {
@@ -159,6 +202,16 @@ export interface TelegramChatHit {
   last_name?: string;
   text?: string;
   date?: number;
+}
+
+export interface TelegramProbeResult {
+  ok: boolean;
+  status: 'delivered' | 'answered' | 'timeout' | 'failed' | string;
+  action?: string;
+  chat_id?: string;
+  username?: string;
+  message?: string;
+  elapsed_ms: number;
 }
 
 export interface Role {

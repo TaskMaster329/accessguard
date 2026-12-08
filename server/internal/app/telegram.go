@@ -24,12 +24,28 @@ type telegramChatHit struct {
 	Date      int64  `json:"date,omitempty"`
 }
 
+type telegramProbeResult struct {
+	OK       bool   `json:"ok"`
+	Status   string `json:"status"` // delivered|answered|timeout|failed
+	Action   string `json:"action,omitempty"`
+	ChatID   string `json:"chat_id,omitempty"`
+	Username string `json:"username,omitempty"`
+	Message  string `json:"message,omitempty"`
+	ElapsedMs int64 `json:"elapsed_ms"`
+}
+
+type telegramProbeWaiter struct {
+	chatID string
+	ch     chan telegramProbeResult
+}
+
 type telegramUpdate struct {
 	UpdateID int64 `json:"update_id"`
 	Message  *struct {
-		Date int64 `json:"date"`
-		Text string `json:"text"`
-		Chat struct {
+		MessageID int64  `json:"message_id"`
+		Date      int64  `json:"date"`
+		Text      string `json:"text"`
+		Chat      struct {
 			ID        int64  `json:"id"`
 			Username  string `json:"username"`
 			FirstName string `json:"first_name"`
@@ -43,14 +59,33 @@ type telegramUpdate struct {
 			LastName  string `json:"last_name"`
 		} `json:"from"`
 	} `json:"message"`
+	CallbackQuery *struct {
+		ID   string `json:"id"`
+		Data string `json:"data"`
+		From struct {
+			ID        int64  `json:"id"`
+			Username  string `json:"username"`
+			FirstName string `json:"first_name"`
+			LastName  string `json:"last_name"`
+		} `json:"from"`
+		Message *struct {
+			MessageID int64 `json:"message_id"`
+			Chat      struct {
+				ID int64 `json:"id"`
+			} `json:"chat"`
+		} `json:"message"`
+	} `json:"callback_query"`
 }
 
 func telegramHTTPClient() *http.Client {
-	return &http.Client{Timeout: 12 * time.Second}
+	return &http.Client{Timeout: 35 * time.Second}
 }
 
-func fetchTelegramUpdates(token string, offset int64) ([]telegramUpdate, error) {
-	url := "https://api.telegram.org/bot" + token + "/getUpdates?timeout=0&limit=50"
+func fetchTelegramUpdates(token string, offset int64, timeoutSec int) ([]telegramUpdate, error) {
+	if timeoutSec < 0 {
+		timeoutSec = 0
+	}
+	url := fmt.Sprintf("https://api.telegram.org/bot%s/getUpdates?timeout=%d&limit=50", token, timeoutSec)
 	if offset > 0 {
 		url += "&offset=" + strconv.FormatInt(offset, 10)
 	}
@@ -114,16 +149,23 @@ func hitFromUpdate(u telegramUpdate) (telegramChatHit, bool) {
 
 func (a *App) processTelegramUpdates(providerID, token string, offset int64, reply bool) (chats []telegramChatHit, nextOffset int64) {
 	nextOffset = offset
-	updates, err := fetchTelegramUpdates(token, offset)
+	updates, err := fetchTelegramUpdates(token, offset, 0)
 	if err != nil {
 		a.Log.Warn("telegram getUpdates failed", "provider_id", providerID, "err", err)
 		return nil, offset
 	}
+	return a.handleTelegramUpdateBatch(providerID, token, updates, reply, offset)
+}
+
+func (a *App) handleTelegramUpdateBatch(providerID, token string, updates []telegramUpdate, reply bool, offset int64) (chats []telegramChatHit, nextOffset int64) {
+	nextOffset = offset
 	seen := map[string]struct{}{}
 	for _, u := range updates {
 		if u.UpdateID+1 > nextOffset {
 			nextOffset = u.UpdateID + 1
 		}
+		a.routeTelegramCallback(token, u)
+
 		hit, ok := hitFromUpdate(u)
 		if !ok {
 			continue
@@ -148,6 +190,50 @@ func (a *App) processTelegramUpdates(providerID, token string, offset int64, rep
 		}
 	}
 	return chats, nextOffset
+}
+
+func (a *App) routeTelegramCallback(token string, u telegramUpdate) {
+	cq := u.CallbackQuery
+	if cq == nil || cq.Data == "" {
+		return
+	}
+	parts := strings.Split(cq.Data, ":")
+	if len(parts) != 3 || parts[0] != "agp" {
+		return
+	}
+	probeID, action := parts[1], parts[2]
+	chatID := ""
+	if cq.Message != nil {
+		chatID = strconv.FormatInt(cq.Message.Chat.ID, 10)
+	}
+	if chatID == "" {
+		chatID = strconv.FormatInt(cq.From.ID, 10)
+	}
+
+	_ = answerTelegramCallback(token, cq.ID, "OK")
+	if cq.Message != nil {
+		text := "✅ AccessGuard: OK"
+		if action != "ok" {
+			text = "❌ AccessGuard: FAIL"
+		}
+		_ = editTelegramMessage(token, chatID, cq.Message.MessageID, text)
+	}
+
+	if v, ok := a.telegramProbes.Load(probeID); ok {
+		w := v.(*telegramProbeWaiter)
+		res := telegramProbeResult{
+			OK:       true, // round-trip succeeded; Action is the pressed button
+			Status:   "answered",
+			Action:   action,
+			ChatID:   chatID,
+			Username: cq.From.Username,
+			Message:  "button:" + action,
+		}
+		select {
+		case w.ch <- res:
+		default:
+		}
+	}
 }
 
 func isChatIDCommand(text string) bool {
@@ -180,27 +266,76 @@ func (a *App) pollTelegramProviders(ctx context.Context) {
 		if err := rows.Scan(&id, &enc); err != nil {
 			continue
 		}
-		plain, err := crypto.Decrypt(a.MasterKey, enc)
-		if err != nil {
+		token, err := a.telegramTokenFromEnc(enc)
+		if err != nil || token == "" {
 			continue
 		}
-		var cfg map[string]any
-		if err := json.Unmarshal(plain, &cfg); err != nil {
-			continue
-		}
-		token, _ := cfg["bot_token"].(string)
-		if token == "" {
-			continue
-		}
+		a.drainTelegramProvider(id, token, true)
+	}
+}
+
+func (a *App) telegramTokenFromEnc(enc []byte) (string, error) {
+	plain, err := crypto.Decrypt(a.MasterKey, enc)
+	if err != nil {
+		return "", err
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(plain, &cfg); err != nil {
+		return "", err
+	}
+	token, _ := cfg["bot_token"].(string)
+	return token, nil
+}
+
+func (a *App) drainTelegramProvider(providerID, token string, reply bool) {
+	a.telegramPollMu.Lock()
+	defer a.telegramPollMu.Unlock()
+	var offset int64
+	if v, ok := a.telegramOffset.Load(providerID); ok {
+		offset = v.(int64)
+	}
+	_, next := a.processTelegramUpdates(providerID, token, offset, reply)
+	if next > offset {
+		a.telegramOffset.Store(providerID, next)
+	}
+}
+
+func (a *App) waitTelegramProbe(providerID, token, probeID string, timeout time.Duration) telegramProbeResult {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		a.telegramPollMu.Lock()
 		var offset int64
-		if v, ok := a.telegramOffset.Load(id); ok {
+		if v, ok := a.telegramOffset.Load(providerID); ok {
 			offset = v.(int64)
 		}
-		_, next := a.processTelegramUpdates(id, token, offset, true)
-		if next > offset {
-			a.telegramOffset.Store(id, next)
+		remain := time.Until(deadline)
+		to := 2
+		if remain < 2*time.Second {
+			to = 1
 		}
+		if remain < time.Second {
+			to = 0
+		}
+		updates, err := fetchTelegramUpdates(token, offset, to)
+		if err == nil {
+			_, next := a.handleTelegramUpdateBatch(providerID, token, updates, true, offset)
+			if next > offset {
+				a.telegramOffset.Store(providerID, next)
+			}
+		}
+		a.telegramPollMu.Unlock()
+
+		if v, ok := a.telegramProbes.Load(probeID); ok {
+			w := v.(*telegramProbeWaiter)
+			select {
+			case res := <-w.ch:
+				return res
+			default:
+			}
+		}
+		time.Sleep(150 * time.Millisecond)
 	}
+	return telegramProbeResult{OK: false, Status: "timeout", Message: "no response within 30s"}
 }
 
 func sendTelegram(cfg map[string]any, chatID, text string, log *slog.Logger) string {
@@ -208,13 +343,41 @@ func sendTelegram(cfg map[string]any, chatID, text string, log *slog.Logger) str
 	if token == "" {
 		return "ProviderUnavailable"
 	}
-	body, _ := json.Marshal(map[string]any{"chat_id": chatID, "text": text})
+	return sendTelegramPayload(token, map[string]any{"chat_id": chatID, "text": text}, log)
+}
+
+func sendTelegramProbe(token, chatID, probeID string, log *slog.Logger) (messageID int64, status string) {
+	payload := map[string]any{
+		"chat_id": chatID,
+		"text":    "AccessGuard · channel test\nTap a button within 30 seconds.",
+		"reply_markup": map[string]any{
+			"inline_keyboard": [][]map[string]string{
+				{
+					{"text": "✅ OK", "callback_data": "agp:" + probeID + ":ok"},
+					{"text": "❌ Fail", "callback_data": "agp:" + probeID + ":fail"},
+				},
+			},
+		},
+	}
+	body, msgID, st := sendTelegramPayloadFull(token, payload, log)
+	_ = body
+	return msgID, st
+}
+
+func sendTelegramPayload(token string, payload map[string]any, log *slog.Logger) string {
+	_, _, st := sendTelegramPayloadFull(token, payload, log)
+	return st
+}
+
+func sendTelegramPayloadFull(token string, payload map[string]any, log *slog.Logger) (raw []byte, messageID int64, status string) {
+	chatID, _ := payload["chat_id"].(string)
+	body, _ := json.Marshal(payload)
 	resp, err := telegramHTTPClient().Post("https://api.telegram.org/bot"+token+"/sendMessage", "application/json", bytes.NewReader(body))
 	if err != nil {
 		if log != nil {
 			log.Warn("telegram send error", "chat_id", chatID, "err", err)
 		}
-		return "ProviderUnavailable"
+		return nil, 0, "ProviderUnavailable"
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -222,13 +385,53 @@ func sendTelegram(cfg map[string]any, chatID, text string, log *slog.Logger) str
 		if log != nil {
 			log.Warn("telegram send unavailable", "chat_id", chatID, "status", resp.StatusCode, "body", strings.TrimSpace(string(respBody)))
 		}
-		return "ProviderUnavailable"
+		return respBody, 0, "ProviderUnavailable"
 	}
 	if resp.StatusCode >= 400 {
 		if log != nil {
 			log.Warn("telegram send failed", "chat_id", chatID, "status", resp.StatusCode, "body", strings.TrimSpace(string(respBody)))
 		}
-		return "DeliveryFailed"
+		return respBody, 0, "DeliveryFailed"
 	}
-	return "Delivered"
+	var parsed struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			MessageID int64 `json:"message_id"`
+		} `json:"result"`
+	}
+	_ = json.Unmarshal(respBody, &parsed)
+	return respBody, parsed.Result.MessageID, "Delivered"
+}
+
+func answerTelegramCallback(token, callbackID, text string) error {
+	body, _ := json.Marshal(map[string]any{
+		"callback_query_id": callbackID,
+		"text":              text,
+		"show_alert":        false,
+	})
+	resp, err := telegramHTTPClient().Post("https://api.telegram.org/bot"+token+"/answerCallbackQuery", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return nil
+}
+
+func editTelegramMessage(token, chatID string, messageID int64, text string) error {
+	body, _ := json.Marshal(map[string]any{
+		"chat_id":    chatID,
+		"message_id": messageID,
+		"text":       text,
+		"reply_markup": map[string]any{
+			"inline_keyboard": []any{},
+		},
+	})
+	resp, err := telegramHTTPClient().Post("https://api.telegram.org/bot"+token+"/editMessageText", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return nil
 }

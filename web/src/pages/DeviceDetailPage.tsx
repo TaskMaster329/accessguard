@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError } from '../api/api';
 import type { Device, EnrollmentTokenResponse } from '../api/types';
 import { ErrorBanner } from '../components/ErrorBanner';
@@ -9,6 +9,7 @@ import { useI18n } from '../i18n/I18nContext';
 
 export function DeviceDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const { t } = useI18n();
   const [device, setDevice] = useState<Device | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +57,17 @@ export function DeviceDetailPage() {
     }
   }
 
+  async function remove() {
+    if (!id || !device) return;
+    if (!window.confirm(`${t.common.delete}: ${device.name}?`)) return;
+    try {
+      await api.devices.remove(id);
+      navigate('/devices');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t.errors.network);
+    }
+  }
+
   const installCmd =
     token?.commands?.one_liner ||
     token?.commands?.powershell ||
@@ -69,9 +81,14 @@ export function DeviceDetailPage() {
       <PageHeader
         title={device?.name || t.devices.detail}
         actions={
-          <Link to="/devices" className="btn btn-secondary">
-            {t.common.back}
-          </Link>
+          <div className="inline-actions">
+            <button type="button" className="btn btn-danger" onClick={() => void remove()}>
+              {t.common.delete}
+            </button>
+            <Link to="/devices" className="btn btn-secondary">
+              {t.common.back}
+            </Link>
+          </div>
         }
       />
       <ErrorBanner message={error} onDismiss={() => setError(null)} />

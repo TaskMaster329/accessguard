@@ -23,6 +23,8 @@ type App struct {
 	loginHits      map[string][]time.Time
 	approvalCh     sync.Map // requestID -> chan struct{}
 	telegramOffset sync.Map // providerID -> int64 update offset
+	telegramProbes sync.Map // probeID -> *telegramProbeWaiter
+	telegramPollMu sync.Mutex
 }
 
 func New(cfg config.Config, db *pgxpool.Pool, log *slog.Logger, masterKey []byte) *App {

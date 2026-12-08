@@ -67,6 +67,16 @@ export function DevicesPage() {
     }
   }
 
+  async function removeDevice(d: Device) {
+    if (!window.confirm(`${t.common.delete}: ${d.name}?`)) return;
+    try {
+      await api.devices.remove(d.id);
+      setItems((prev) => prev.filter((x) => x.id !== d.id));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t.errors.network);
+    }
+  }
+
   return (
     <div className="page">
       <PageHeader
@@ -157,7 +167,18 @@ export function DevicesPage() {
                   <td>{d.os_family || '—'}</td>
                   <td>{d.last_seen_at ? new Date(d.last_seen_at).toLocaleString() : '—'}</td>
                   <td>
-                    <Link to={`/devices/${d.id}`}>{t.devices.detail}</Link>
+                    <div className="inline-actions">
+                      <Link to={`/devices/${d.id}`} className="btn btn-sm btn-secondary">
+                        {t.devices.detail}
+                      </Link>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        onClick={() => void removeDevice(d)}
+                      >
+                        {t.common.delete}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}

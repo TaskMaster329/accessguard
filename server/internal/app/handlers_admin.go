@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"net/http"
@@ -10,24 +11,32 @@ import (
 
 	"github.com/accessguard/accessguard/server/internal/crypto"
 	"github.com/google/uuid"
-	)
+)
 
 func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, _ *adminCtx) {
 	ctx := r.Context()
 	var stats struct {
-		DevicesTotal         int `json:"devices_total"`
-		DevicesPending       int `json:"devices_pending"`
-		DevicesOffline       int `json:"devices_offline"`
-		UsersTotal           int `json:"users_total"`
-		ApprovalsPending     int `json:"approvals_pending"`
-		ApprovalsApproved24h int `json:"approvals_approved_24h"`
-		ApprovalsDenied24h   int `json:"approvals_denied_24h"`
-		AuditEvents24h       int `json:"audit_events_24h"`
+		DevicesTotal         int
+		DevicesPending       int
+		DevicesOnline        int
+		DevicesOffline       int
+		UsersTotal           int
+		UsersActive          int
+		ApprovalsPending     int
+		ApprovalsApproved24h int
+		ApprovalsDenied24h   int
+		AuditEvents24h       int
 	}
 	_ = a.DB.QueryRow(ctx, `SELECT COUNT(*) FROM devices`).Scan(&stats.DevicesTotal)
 	_ = a.DB.QueryRow(ctx, `SELECT COUNT(*) FROM devices WHERE status='pending'`).Scan(&stats.DevicesPending)
-	_ = a.DB.QueryRow(ctx, `SELECT COUNT(*) FROM devices WHERE status='offline' OR (status='approved' AND (last_seen_at IS NULL OR last_seen_at < now() - interval '10 minutes'))`).Scan(&stats.DevicesOffline)
+	_ = a.DB.QueryRow(ctx, `
+		SELECT COUNT(*) FROM devices
+		WHERE status='approved' AND last_seen_at IS NOT NULL AND last_seen_at > now() - interval '10 minutes'`).Scan(&stats.DevicesOnline)
+	_ = a.DB.QueryRow(ctx, `
+		SELECT COUNT(*) FROM devices
+		WHERE status='offline' OR (status='approved' AND (last_seen_at IS NULL OR last_seen_at < now() - interval '10 minutes'))`).Scan(&stats.DevicesOffline)
 	_ = a.DB.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE status<>'deleted'`).Scan(&stats.UsersTotal)
+	_ = a.DB.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE status='active'`).Scan(&stats.UsersActive)
 	_ = a.DB.QueryRow(ctx, `SELECT COUNT(*) FROM approval_requests WHERE status='PENDING'`).Scan(&stats.ApprovalsPending)
 	_ = a.DB.QueryRow(ctx, `SELECT COUNT(*) FROM approval_requests WHERE status='APPROVED' AND decided_at > now() - interval '24 hours'`).Scan(&stats.ApprovalsApproved24h)
 	_ = a.DB.QueryRow(ctx, `SELECT COUNT(*) FROM approval_requests WHERE status='DENIED' AND decided_at > now() - interval '24 hours'`).Scan(&stats.ApprovalsDenied24h)
@@ -68,18 +77,130 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, _ *adminCt
 			byStatus = append(byStatus, s)
 		}
 	}
+
+	onlineDevices := a.dashboardDeviceRows(ctx, `
+		SELECT id::text, name, hostname, os_family, status, agent_version, last_seen_at
+		FROM devices
+		WHERE status='approved' AND last_seen_at IS NOT NULL AND last_seen_at > now() - interval '10 minutes'
+		ORDER BY last_seen_at DESC LIMIT 20`)
+	pendingDevices := a.dashboardDeviceRows(ctx, `
+		SELECT id::text, name, hostname, os_family, status, agent_version, last_seen_at
+		FROM devices WHERE status='pending'
+		ORDER BY created_at DESC LIMIT 20`)
+	offlineDevices := a.dashboardDeviceRows(ctx, `
+		SELECT id::text, name, hostname, os_family, status, agent_version, last_seen_at
+		FROM devices
+		WHERE status='offline' OR (status='approved' AND (last_seen_at IS NULL OR last_seen_at < now() - interval '10 minutes'))
+		ORDER BY COALESCE(last_seen_at, created_at) DESC LIMIT 20`)
+
+	pendingApprovals := []map[string]any{}
+	arows, err := a.DB.Query(ctx, `
+		SELECT ar.id::text, ar.status, ar.auth_type, ar.source_ip, ar.expires_at, ar.created_at,
+		       d.id::text, d.name, COALESCE(u.username,''), COALESCE(u.domain,''), COALESCE(u.telegram_chat_id,'')
+		FROM approval_requests ar
+		JOIN devices d ON d.id = ar.device_id
+		LEFT JOIN users u ON u.id = ar.user_id
+		WHERE ar.status='PENDING'
+		ORDER BY ar.created_at DESC LIMIT 20`)
+	if err == nil {
+		defer arows.Close()
+		for arows.Next() {
+			var id, status, authType, ip, devID, devName, username, domain, tg string
+			var exp, created time.Time
+			_ = arows.Scan(&id, &status, &authType, &ip, &exp, &created, &devID, &devName, &username, &domain, &tg)
+			pendingApprovals = append(pendingApprovals, map[string]any{
+				"id": id, "status": status, "auth_type": authType, "source_ip": ip,
+				"expires_at": exp, "created_at": created,
+				"device_id": devID, "device_name": devName,
+				"username": username, "domain": domain, "telegram_chat_id": tg,
+			})
+		}
+	}
+
+	users := []map[string]any{}
+	urows, err := a.DB.Query(ctx, `
+		SELECT id::text, username, domain, display_name, coalesce(telegram_chat_id,''), status, updated_at
+		FROM users WHERE status<>'deleted'
+		ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC
+		LIMIT 30`)
+	if err == nil {
+		defer urows.Close()
+		for urows.Next() {
+			var id, username, domain, display, tg, status string
+			var updated time.Time
+			_ = urows.Scan(&id, &username, &domain, &display, &tg, &status, &updated)
+			users = append(users, map[string]any{
+				"id": id, "username": username, "domain": domain, "display_name": display,
+				"telegram_chat_id": tg, "status": status, "updated_at": updated,
+			})
+		}
+	}
+
+	recent := []map[string]any{}
+	rrows, err := a.DB.Query(ctx, `
+		SELECT ar.id::text, ar.status, ar.auth_type, ar.source_ip, ar.decided_at, ar.created_at,
+		       d.name, COALESCE(u.username,'')
+		FROM approval_requests ar
+		JOIN devices d ON d.id = ar.device_id
+		LEFT JOIN users u ON u.id = ar.user_id
+		WHERE ar.status IN ('APPROVED','DENIED','EXPIRED')
+		ORDER BY COALESCE(ar.decided_at, ar.created_at) DESC
+		LIMIT 20`)
+	if err == nil {
+		defer rrows.Close()
+		for rrows.Next() {
+			var id, status, authType, ip, devName, username string
+			var decided *time.Time
+			var created time.Time
+			_ = rrows.Scan(&id, &status, &authType, &ip, &decided, &created, &devName, &username)
+			recent = append(recent, map[string]any{
+				"id": id, "status": status, "auth_type": authType, "source_ip": ip,
+				"decided_at": decided, "created_at": created, "device_name": devName, "username": username,
+			})
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"devices_total":           stats.DevicesTotal,
 		"devices_pending":         stats.DevicesPending,
+		"devices_online":          stats.DevicesOnline,
 		"devices_offline":         stats.DevicesOffline,
 		"users_total":             stats.UsersTotal,
+		"users_active":            stats.UsersActive,
 		"approvals_pending":       stats.ApprovalsPending,
 		"approvals_approved_24h":  stats.ApprovalsApproved24h,
 		"approvals_denied_24h":    stats.ApprovalsDenied24h,
 		"audit_events_24h":        stats.AuditEvents24h,
 		"approvals_by_hour":       hours,
 		"devices_by_status":       byStatus,
+		"online_devices":          onlineDevices,
+		"pending_devices":         pendingDevices,
+		"offline_devices":         offlineDevices,
+		"pending_approvals":       pendingApprovals,
+		"users":                   users,
+		"recent_decisions":        recent,
 	})
+}
+
+func (a *App) dashboardDeviceRows(ctx context.Context, sql string) []map[string]any {
+	items := make([]map[string]any, 0)
+	rows, err := a.DB.Query(ctx, sql)
+	if err != nil {
+		return items
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name, hostname, osFamily, status, agentVer string
+		var lastSeen *time.Time
+		if err := rows.Scan(&id, &name, &hostname, &osFamily, &status, &agentVer, &lastSeen); err != nil {
+			continue
+		}
+		items = append(items, map[string]any{
+			"id": id, "name": name, "hostname": hostname, "os_family": osFamily,
+			"status": status, "agent_version": agentVer, "last_seen_at": lastSeen,
+		})
+	}
+	return items
 }
 
 func (a *App) handleListDevices(w http.ResponseWriter, r *http.Request, _ *adminCtx) {
@@ -264,6 +385,45 @@ func (a *App) handleRejectDevice(w http.ResponseWriter, r *http.Request, ac *adm
 	a.handleGetDeviceID(w, r, id)
 }
 
+func (a *App) handleDeleteDevice(w http.ResponseWriter, r *http.Request, ac *adminCtx) {
+	id := r.PathValue("id")
+	tx, err := a.DB.Begin(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "tx")
+		return
+	}
+	defer tx.Rollback(r.Context())
+
+	_, _ = tx.Exec(r.Context(), `
+		DELETE FROM notification_deliveries
+		WHERE request_id IN (SELECT id FROM approval_requests WHERE device_id=$1)`, id)
+	_, _ = tx.Exec(r.Context(), `
+		DELETE FROM approval_action_tokens
+		WHERE request_id IN (SELECT id FROM approval_requests WHERE device_id=$1)`, id)
+	_, _ = tx.Exec(r.Context(), `
+		DELETE FROM approval_decisions
+		WHERE request_id IN (SELECT id FROM approval_requests WHERE device_id=$1)`, id)
+	_, _ = tx.Exec(r.Context(), `DELETE FROM approval_requests WHERE device_id=$1`, id)
+	_, _ = tx.Exec(r.Context(), `DELETE FROM break_glass_events WHERE device_id=$1`, id)
+	tag, err := tx.Exec(r.Context(), `DELETE FROM devices WHERE id=$1`, id)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeErr(w, http.StatusInternalServerError, "commit")
+		return
+	}
+	_, _ = a.DB.Exec(r.Context(), `
+		INSERT INTO audit_events(actor, action, object, source_ip, result)
+		VALUES($1,'device.delete',$2,$3,'ok')`, ac.Email, id, clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+}
+
 func mustJSON(v any) []byte {
 	b, _ := json.Marshal(v)
 	return b
@@ -441,6 +601,86 @@ func (a *App) handleSetUserChannel(w http.ResponseWriter, r *http.Request, ac *a
 		INSERT INTO audit_events(actor, action, object, source_ip, result, detail)
 		VALUES($1,'user.channel',$2,$3,'ok',$4)`, ac.Email, userID, clientIP(r), mustJSON(req))
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// POST /users/{id}/telegram/test — send inline buttons, wait ≤30s for callback.
+func (a *App) handleUserTelegramTest(w http.ResponseWriter, r *http.Request, ac *adminCtx) {
+	userID := r.PathValue("id")
+	var chatID string
+	err := a.DB.QueryRow(r.Context(), `SELECT coalesce(telegram_chat_id,'') FROM users WHERE id=$1`, userID).Scan(&chatID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	chatID = strings.TrimSpace(chatID)
+	if chatID == "" {
+		writeErr(w, http.StatusBadRequest, "telegram_chat_id empty")
+		return
+	}
+
+	var providerID string
+	var enc []byte
+	err = a.DB.QueryRow(r.Context(), `
+		SELECT id::text, config_enc FROM notification_providers
+		WHERE kind='telegram' AND enabled=true ORDER BY created_at LIMIT 1`).Scan(&providerID, &enc)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "telegram provider not configured")
+		return
+	}
+	token, err := a.telegramTokenFromEnc(enc)
+	if err != nil || token == "" {
+		writeErr(w, http.StatusInternalServerError, "bot_token missing")
+		return
+	}
+
+	probeID, err := crypto.RandomToken(8)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "probe id")
+		return
+	}
+	waiter := &telegramProbeWaiter{
+		chatID: chatID,
+		ch:     make(chan telegramProbeResult, 1),
+	}
+	a.telegramProbes.Store(probeID, waiter)
+	defer a.telegramProbes.Delete(probeID)
+
+	started := time.Now()
+	_, st := sendTelegramProbe(token, chatID, probeID, a.Log)
+	if st != "Delivered" {
+		writeJSON(w, http.StatusOK, telegramProbeResult{
+			OK:        false,
+			Status:    "failed",
+			ChatID:    chatID,
+			Message:   st,
+			ElapsedMs: time.Since(started).Milliseconds(),
+		})
+		return
+	}
+
+	res := a.waitTelegramProbe(providerID, token, probeID, 30*time.Second)
+	res.ChatID = chatID
+	res.ElapsedMs = time.Since(started).Milliseconds()
+	if res.Status == "" {
+		res.Status = "answered"
+	}
+	if res.Status == "timeout" {
+		res.OK = false
+	}
+
+	_, _ = a.DB.Exec(r.Context(), `
+		INSERT INTO audit_events(actor, action, object, source_ip, result, detail)
+		VALUES($1,'user.telegram.test',$2,$3,$4,$5)`,
+		ac.Email, userID, clientIP(r), res.Status, mustJSON(res))
+
+	a.Log.Info("telegram probe",
+		"user_id", userID,
+		"chat_id", chatID,
+		"status", res.Status,
+		"action", res.Action,
+		"elapsed_ms", res.ElapsedMs,
+	)
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (a *App) handleAuditExport(w http.ResponseWriter, r *http.Request, _ *adminCtx) {

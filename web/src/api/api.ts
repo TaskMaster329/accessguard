@@ -19,6 +19,7 @@ import type {
   Role,
   SecuritySettings,
   TelegramChatHit,
+  TelegramProbeResult,
   TestConnectionResult,
   User,
 } from './types';
@@ -166,6 +167,11 @@ export const api = {
     get(id: string): Promise<Device> {
       return apiRequest<Device>(`/devices/${id}`);
     },
+    remove(id: string): Promise<{ ok: boolean; id: string }> {
+      return apiRequest<{ ok: boolean; id: string }>(`/devices/${id}`, {
+        method: 'DELETE',
+      });
+    },
     create(payload: {
       name: string;
       hostname?: string;
@@ -259,6 +265,12 @@ export const api = {
       return apiRequest(`/users/${id}/notification-channels`, {
         method: 'POST',
         body: JSON.stringify(payload),
+      });
+    },
+    telegramTest(id: string): Promise<TelegramProbeResult> {
+      return apiRequest<TelegramProbeResult>(`/users/${id}/telegram/test`, {
+        method: 'POST',
+        body: '{}',
       });
     },
   },

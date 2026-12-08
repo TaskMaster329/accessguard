@@ -41,6 +41,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/admin/devices/{id}/enrollment-tokens", a.adminHandler("devices.write", a.handleEnrollmentTokenWithCommands))
 	mux.HandleFunc("POST /api/v1/admin/devices/{id}/approve", a.adminHandler("devices.write", a.handleApproveDevice))
 	mux.HandleFunc("POST /api/v1/admin/devices/{id}/reject", a.adminHandler("devices.write", a.handleRejectDevice))
+	mux.HandleFunc("DELETE /api/v1/admin/devices/{id}", a.adminHandler("devices.write", a.handleDeleteDevice))
 	mux.HandleFunc("POST /api/v1/admin/devices/deploy", a.adminHandler("devices.write", a.handleDeployDevice))
 	mux.HandleFunc("GET /api/v1/admin/deploy/info", a.adminHandlerMulti([]string{"devices.read", "dashboard.read"}, a.handleDeployInfo))
 
@@ -49,6 +50,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/admin/users/{id}", a.adminHandler("users.read", a.handleGetUser))
 	mux.HandleFunc("PATCH /api/v1/admin/users/{id}", a.adminHandler("users.write", a.handlePatchUser))
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/notification-channels", a.adminHandler("users.write", a.handleSetUserChannel))
+	mux.HandleFunc("POST /api/v1/admin/users/{id}/telegram/test", a.adminHandler("users.write", a.handleUserTelegramTest))
 
 	mux.HandleFunc("GET /api/v1/admin/approvals", a.adminHandler("approvals.read", a.handleListApprovals))
 	mux.HandleFunc("POST /api/v1/admin/approvals/{id}/approve", a.adminHandler("approvals.decide", a.handleApproveApproval))
