@@ -312,11 +312,12 @@ func (a *App) handleListUsers(w http.ResponseWriter, r *http.Request, _ *adminCt
 
 func (a *App) handleCreateUser(w http.ResponseWriter, r *http.Request, ac *adminCtx) {
 	var req struct {
-		Username    string `json:"username"`
-		Domain      string `json:"domain"`
-		DisplayName string `json:"display_name"`
-		Email       string `json:"email"`
-		SourceKind  string `json:"source_kind"`
+		Username       string `json:"username"`
+		Domain         string `json:"domain"`
+		DisplayName    string `json:"display_name"`
+		Email          string `json:"email"`
+		TelegramChatID string `json:"telegram_chat_id"`
+		SourceKind     string `json:"source_kind"`
 	}
 	if err := decodeJSON(r, &req); err != nil || req.Username == "" {
 		writeErr(w, http.StatusBadRequest, "username required")
@@ -336,19 +337,21 @@ func (a *App) handleCreateUser(w http.ResponseWriter, r *http.Request, ac *admin
 		ext = req.Username
 	}
 	_, err := a.DB.Exec(r.Context(), `
-		INSERT INTO users(id, source_id, external_id, username, domain, display_name, email)
-		VALUES($1,$2,$3,$4,$5,$6, NULLIF($7,''))`,
-		id, sourceID, ext, req.Username, req.Domain, req.DisplayName, req.Email)
+		INSERT INTO users(id, source_id, external_id, username, domain, display_name, email, telegram_chat_id)
+		VALUES($1,$2,$3,$4,$5,$6, NULLIF($7,''), NULLIF($8,''))`,
+		id, sourceID, ext, req.Username, req.Domain, req.DisplayName, req.Email, req.TelegramChatID)
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
+	a.ensureTelegramPrimaryChannel(r, id.String(), req.TelegramChatID)
 	_, _ = a.DB.Exec(r.Context(), `
 		INSERT INTO audit_events(actor, action, object, source_ip, result)
 		VALUES($1,'user.create',$2,$3,'ok')`, ac.Email, id.String(), clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": id.String(), "username": req.Username, "domain": req.Domain,
-		"display_name": req.DisplayName, "email": req.Email, "status": "active",
+		"display_name": req.DisplayName, "email": req.Email,
+		"telegram_chat_id": req.TelegramChatID, "status": "active",
 		"created_at": time.Now().UTC(), "updated_at": time.Now().UTC(),
 	})
 }
@@ -401,6 +404,11 @@ func (a *App) handlePatchUser(w http.ResponseWriter, r *http.Request, ac *adminC
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if v, ok := req["telegram_chat_id"]; ok {
+		if s, ok := v.(string); ok {
+			a.ensureTelegramPrimaryChannel(r, id, s)
+		}
 	}
 	_, _ = a.DB.Exec(r.Context(), `
 		INSERT INTO audit_events(actor, action, object, source_ip, result)

@@ -49,6 +49,16 @@ Shell scripts are marked executable in git (`100755`). After checkout on Windows
 | [docs/break-glass.md](docs/break-glass.md) | Аварийный доступ |
 | [docs/updates.md](docs/updates.md) | Обновления сервера |
 
+### Deploy agents from UI
+
+Admin → **Агенты / Agents**: Wazuh-style wizard.
+
+1. Choose Linux or Windows  
+2. Method: **Via server** (URL/token autofilled) or **Manual**  
+3. Copy command → run on host → **Approve** device  
+
+Telegram `chat_id` belongs to **Users** (not devices). Bot token → **Notifications**. See [docs/telegram.md](docs/telegram.md).
+
 ### Linux agent (кратко)
 
 ```bash

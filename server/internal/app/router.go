@@ -38,9 +38,11 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/admin/devices", a.adminHandler("devices.write", a.handleCreateDevice))
 	mux.HandleFunc("GET /api/v1/admin/devices/{id}", a.adminHandler("devices.read", a.handleGetDevice))
 	mux.HandleFunc("PATCH /api/v1/admin/devices/{id}", a.adminHandler("devices.write", a.handlePatchDevice))
-	mux.HandleFunc("POST /api/v1/admin/devices/{id}/enrollment-tokens", a.adminHandler("devices.write", a.handleEnrollmentToken))
+	mux.HandleFunc("POST /api/v1/admin/devices/{id}/enrollment-tokens", a.adminHandler("devices.write", a.handleEnrollmentTokenWithCommands))
 	mux.HandleFunc("POST /api/v1/admin/devices/{id}/approve", a.adminHandler("devices.write", a.handleApproveDevice))
 	mux.HandleFunc("POST /api/v1/admin/devices/{id}/reject", a.adminHandler("devices.write", a.handleRejectDevice))
+	mux.HandleFunc("POST /api/v1/admin/devices/deploy", a.adminHandler("devices.write", a.handleDeployDevice))
+	mux.HandleFunc("GET /api/v1/admin/deploy/info", a.adminHandlerMulti([]string{"devices.read", "dashboard.read"}, a.handleDeployInfo))
 
 	mux.HandleFunc("GET /api/v1/admin/users", a.adminHandler("users.read", a.handleListUsers))
 	mux.HandleFunc("POST /api/v1/admin/users", a.adminHandler("users.write", a.handleCreateUser))

@@ -29,11 +29,10 @@ export function DeviceDetailPage() {
     void load();
   }, [load]);
 
-  async function issueToken() {
+  async function issueToken(method: 'server' | 'manual') {
     if (!id) return;
     try {
-      const res = await api.devices.createEnrollmentToken(id);
-      setToken(res);
+      setToken(await api.devices.createEnrollmentToken(id, method));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t.errors.network);
     }
@@ -57,12 +56,11 @@ export function DeviceDetailPage() {
     }
   }
 
-  async function copyToken() {
-    if (!token?.token) return;
-    await navigator.clipboard.writeText(token.token);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
+  const installCmd =
+    token?.commands?.one_liner ||
+    token?.commands?.powershell ||
+    token?.commands?.download_then_run ||
+    '';
 
   if (!id) return null;
 
@@ -82,23 +80,22 @@ export function DeviceDetailPage() {
           <div className="card">
             <h2 style={{ fontSize: '1.1rem' }}>{device.name}</h2>
             <p>
-              <StatusBadge status={device.status} />{' '}
-              <span style={{ color: 'var(--color-text-muted)' }}>{device.id}</span>
+              <StatusBadge status={device.status} /> <span className="muted mono">{device.id}</span>
             </p>
-            <dl style={{ display: 'grid', gridTemplateColumns: '160px 1fr', gap: '0.35rem 1rem', margin: 0 }}>
-              <dt>{t.devices.hostname}</dt>
+            <dl style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: '0.3rem 0.8rem', margin: 0 }}>
+              <dt className="muted">{t.devices.hostname}</dt>
               <dd style={{ margin: 0 }}>{device.hostname || '—'}</dd>
-              <dt>{t.devices.os}</dt>
+              <dt className="muted">{t.devices.os}</dt>
               <dd style={{ margin: 0 }}>{device.os_family || '—'}</dd>
-              <dt>{t.devices.agentVersion}</dt>
+              <dt className="muted">{t.devices.agentVersion}</dt>
               <dd style={{ margin: 0 }}>{device.agent_version || '—'}</dd>
-              <dt>{t.devices.lastSeen}</dt>
+              <dt className="muted">{t.devices.lastSeen}</dt>
               <dd style={{ margin: 0 }}>
                 {device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '—'}
               </dd>
             </dl>
             {device.status === 'pending' ? (
-              <div className="inline-actions" style={{ marginTop: '1rem' }}>
+              <div className="inline-actions" style={{ marginTop: '0.85rem' }}>
                 <button type="button" className="btn btn-success" onClick={() => void approve()}>
                   {t.devices.approveDevice}
                 </button>
@@ -110,19 +107,44 @@ export function DeviceDetailPage() {
           </div>
           <div className="card">
             <h3>{t.devices.enrollment}</h3>
-            <p style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem' }}>{t.devices.tokenOnce}</p>
-            <button type="button" className="btn btn-primary" onClick={() => void issueToken()}>
-              {t.devices.issueToken}
-            </button>
+            <p className="muted">{t.devices.tokenOnce}</p>
+            <p className="muted">
+              Полный мастер: <Link to="/deploy">{t.deploy.title}</Link>
+            </p>
+            <div className="inline-actions">
+              <button type="button" className="btn btn-primary" onClick={() => void issueToken('server')}>
+                {t.deploy.methodServer}
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => void issueToken('manual')}>
+                {t.deploy.methodManual}
+              </button>
+            </div>
             {token ? (
-              <div style={{ marginTop: '1rem' }}>
-                <TokenBox
-                  token={token.token}
-                  expires={token.expires_at}
-                  expiresLabel={t.devices.tokenExpires}
-                  onCopy={() => void copyToken()}
-                  copyLabel={copied ? t.common.copied : t.common.copy}
-                />
+              <div style={{ marginTop: '0.85rem' }}>
+                {installCmd ? (
+                  <>
+                    <div className="token-box">{installCmd}</div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ marginTop: '0.4rem' }}
+                      onClick={() => {
+                        void navigator.clipboard.writeText(installCmd);
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 2000);
+                      }}
+                    >
+                      {copied ? t.common.copied : t.common.copy}
+                    </button>
+                  </>
+                ) : null}
+                <p className="muted" style={{ marginTop: '0.75rem' }}>
+                  {t.deploy.token}
+                </p>
+                <div className="token-box">{token.token}</div>
+                <p className="muted">
+                  {t.devices.tokenExpires}: {new Date(token.expires_at).toLocaleString()}
+                </p>
               </div>
             ) : null}
           </div>
@@ -131,31 +153,5 @@ export function DeviceDetailPage() {
         <p>{t.common.loading}</p>
       )}
     </div>
-  );
-}
-
-function TokenBox({
-  token,
-  expires,
-  expiresLabel,
-  onCopy,
-  copyLabel,
-}: {
-  token: string;
-  expires: string;
-  expiresLabel: string;
-  onCopy: () => void;
-  copyLabel: string;
-}) {
-  return (
-    <>
-      <div className="token-box">{token}</div>
-      <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
-        {expiresLabel}: {new Date(expires).toLocaleString()}
-      </p>
-      <button type="button" className="btn btn-secondary btn-sm" onClick={onCopy}>
-        {copyLabel}
-      </button>
-    </>
   );
 }

@@ -237,6 +237,15 @@ step_config() {
       else
         echo "AG_PUBLIC_HOST=${PUBLIC_HOST}" >> "$ef"
       fi
+      local pub="https://${PUBLIC_HOST}"
+      if [[ "${AG_PORT}" != "443" ]]; then
+        pub="https://${PUBLIC_HOST}:${AG_PORT}"
+      fi
+      if grep -q '^PUBLIC_BASE_URL=' "$ef"; then
+        sed -i "s|^PUBLIC_BASE_URL=.*|PUBLIC_BASE_URL=${pub}|" "$ef"
+      else
+        echo "PUBLIC_BASE_URL=${pub}" >> "$ef"
+      fi
     fi
     if grep -q '^GITHUB_REPO=' "$ef"; then
       sed -i "s|^GITHUB_REPO=.*|GITHUB_REPO=TaskMaster329/accessguard|" "$ef"

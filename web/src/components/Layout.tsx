@@ -6,6 +6,7 @@ type NavKey =
   | 'dashboard'
   | 'approvals'
   | 'devices'
+  | 'deploy'
   | 'users'
   | 'providers'
   | 'roles'
@@ -19,6 +20,7 @@ const sections: { titleKey: 'ops' | 'directory' | 'system'; items: { to: string;
     items: [
       { to: '/', end: true, key: 'dashboard' },
       { to: '/approvals', key: 'approvals' },
+      { to: '/deploy', key: 'deploy' },
       { to: '/devices', key: 'devices' },
     ],
   },

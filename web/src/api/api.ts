@@ -2,6 +2,8 @@ import type {
   AdminProfile,
   AgentRelease,
   ServerUpdateStatus,
+  DeployInfo,
+  DeployResult,
   ApprovalRequest,
   AuditEvent,
   DashboardStats,
@@ -162,9 +164,9 @@ export const api = {
         body: JSON.stringify(payload),
       });
     },
-    createEnrollmentToken(id: string): Promise<EnrollmentTokenResponse> {
+    createEnrollmentToken(id: string, method: 'server' | 'manual' = 'server'): Promise<EnrollmentTokenResponse> {
       return apiRequest<EnrollmentTokenResponse>(
-        `/devices/${id}/enrollment-tokens`,
+        `/devices/${id}/enrollment-tokens?method=${method}`,
         { method: 'POST', body: JSON.stringify({}) },
       );
     },
@@ -175,6 +177,23 @@ export const api = {
       return apiRequest<Device>(`/devices/${id}/reject`, {
         method: 'POST',
         body: JSON.stringify({ reason: reason ?? '' }),
+      });
+    },
+  },
+
+  deploy: {
+    info(): Promise<DeployInfo> {
+      return apiRequest<DeployInfo>('/deploy/info');
+    },
+    create(payload: {
+      name: string;
+      hostname?: string;
+      os_family: 'windows' | 'linux';
+      method: 'server' | 'manual';
+    }): Promise<DeployResult> {
+      return apiRequest<DeployResult>('/devices/deploy', {
+        method: 'POST',
+        body: JSON.stringify(payload),
       });
     },
   },
@@ -190,12 +209,34 @@ export const api = {
     get(id: string): Promise<User> {
       return apiRequest<User>(`/users/${id}`);
     },
+    create(payload: {
+      username: string;
+      domain?: string;
+      display_name?: string;
+      email?: string;
+      telegram_chat_id?: string;
+      source_kind?: string;
+    }): Promise<User> {
+      return apiRequest<User>('/users', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
     update(
       id: string,
-      payload: Partial<Pick<User, 'status' | 'display_name' | 'email'>>,
+      payload: Partial<Pick<User, 'status' | 'display_name' | 'email' | 'telegram_chat_id'>>,
     ): Promise<User> {
       return apiRequest<User>(`/users/${id}`, {
         method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+    },
+    setChannel(
+      id: string,
+      payload: { role: 'primary' | 'fallback'; provider_id: string; address: string },
+    ): Promise<{ status: string }> {
+      return apiRequest(`/users/${id}/notification-channels`, {
+        method: 'POST',
         body: JSON.stringify(payload),
       });
     },

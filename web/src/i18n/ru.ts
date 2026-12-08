@@ -12,6 +12,7 @@ const ru = {
   nav: {
     dashboard: 'Обзор',
     devices: 'Устройства',
+    deploy: 'Агенты',
     users: 'Пользователи',
     approvals: 'Запросы',
     providers: 'Уведомления',
@@ -71,8 +72,31 @@ const ru = {
     nextSteps: 'Что делать дальше',
     stepProviders: 'Настроить Telegram/SMTP в «Уведомления»',
     stepUsers: 'Создать пользователя и каналы уведомлений',
-    stepDevices: 'Добавить устройство → enrollment token → Approve',
-    stepAgent: 'Поставить агент на хост и выполнить enroll',
+    stepDevices: 'Агенты → мастер установки → Approve',
+    stepAgent: 'Выполнить команду на хосте и одобрить устройство',
+  },
+  deploy: {
+    title: 'Установка агентов',
+    intro:
+      'Два способа: через сервер (URL и параметры подставляются автоматически) или вручную (отдельная установка со своим URL).',
+    serverUrl: 'URL сервера в командах',
+    step: 'Шаг',
+    chooseOs: '1. Платформа',
+    chooseMethod: '2. Способ добавления',
+    method: 'Способ',
+    methodServer: 'Через сервер (рекомендуется)',
+    methodServerHint: 'Как у Wazuh: готовая команда с вашим URL, токеном и TLS-флагами.',
+    methodManual: 'Отдельно / вручную',
+    methodManualHint: 'Токен выдаётся, URL сервера указываете сами на хосте.',
+    next: 'Далее',
+    deviceInfo: 'Данные устройства',
+    generate: 'Создать и показать команду',
+    runOnHost: 'Выполните на целевом хосте',
+    runHint: 'Не закрывайте текущую сессию админа. После enroll вернитесь и Approve устройство.',
+    token: 'Enrollment token (один раз)',
+    afterInstall: 'После установки',
+    openDevice: 'Открыть устройство',
+    another: 'Добавить ещё',
   },
   devices: {
     title: 'Устройства',
@@ -93,6 +117,8 @@ const ru = {
   },
   users: {
     title: 'Пользователи',
+    create: 'Создать пользователя',
+    edit: 'Редактировать',
     username: 'Логин',
     domain: 'Домен',
     displayName: 'Отображаемое имя',
@@ -100,6 +126,12 @@ const ru = {
     source: 'Источник',
     block: 'Заблокировать',
     activate: 'Активировать',
+    telegramChatId: 'Telegram chat_id',
+    telegramChatIdHint:
+      'Числовой id чата/пользователя. Бот должен сначала получить /start от пользователя.',
+    telegramWhere: 'Куда вносить Telegram chat_id',
+    telegramArchitecture:
+      'Архитектура: Bot Token хранится в «Уведомления» (провайдер Telegram). chat_id — у пользователя (это поле). При сохранении chat_id автоматически становится primary-каналом, если Telegram-провайдер уже создан. На устройство chat_id не вешается.',
   },
   approvals: {
     title: 'Активные запросы на вход',

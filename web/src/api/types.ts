@@ -60,6 +60,25 @@ export interface Device {
 export interface EnrollmentTokenResponse {
   token: string;
   expires_at: string;
+  commands?: Record<string, string>;
+}
+
+export interface DeployInfo {
+  public_base_url: string;
+  insecure_tls_hint: boolean;
+  github_repo: string;
+  linux_install_url: string;
+  windows_install_url: string;
+  docs_linux: string;
+  docs_rollout: string;
+}
+
+export interface DeployResult {
+  device: Device;
+  enrollment: { token: string; expires_at: string };
+  method: 'server' | 'manual';
+  commands: Record<string, string>;
+  next_steps: string[];
 }
 
 export interface User {
