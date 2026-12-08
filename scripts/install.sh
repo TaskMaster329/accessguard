@@ -198,11 +198,13 @@ step_sources() {
   fi
   mkdir -p "$INSTALL_DIR/data/updates" "$INSTALL_DIR/backups"
   # Git on Windows/WSL often checks out *.sh without +x — restore immediately.
+  # Also chown data/ for API container USER nobody (65534) so update.requested works.
   bash "$INSTALL_DIR/scripts/fix-perms.sh" || chmod a+x "$INSTALL_DIR/scripts"/*.sh 2>/dev/null || true
   if [[ -d "$INSTALL_DIR/.git" ]]; then
     git -C "$INSTALL_DIR" rev-parse HEAD > "$INSTALL_DIR/data/installed.commit" || true
     chmod 0664 "$INSTALL_DIR/data/installed.commit" 2>/dev/null || true
   fi
+  bash "$INSTALL_DIR/scripts/fix-perms.sh" 2>/dev/null || true
 }
 
 step_config() {
@@ -272,6 +274,8 @@ step_config() {
 step_service() {
   begin_step "Registering system service"
   bash "$INSTALL_DIR/scripts/fix-perms.sh" || chmod a+x "$INSTALL_DIR/scripts"/*.sh 2>/dev/null || true
+  chown -R 65534:65534 "$INSTALL_DIR/data" "$INSTALL_DIR/backups" 2>/dev/null || true
+  chmod 0775 "$INSTALL_DIR/data" "$INSTALL_DIR/backups" 2>/dev/null || true
   install -m 0644 "$INSTALL_DIR/packaging/systemd/accessguard.service" /etc/systemd/system/accessguard.service
   install -m 0644 "$INSTALL_DIR/packaging/systemd/accessguard-update.service" /etc/systemd/system/accessguard-update.service
   install -m 0644 "$INSTALL_DIR/packaging/systemd/accessguard-update.path" /etc/systemd/system/accessguard-update.path

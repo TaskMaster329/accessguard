@@ -16,6 +16,16 @@
 Progress: `data/update.progress`  
 Log: `data/update.log`
 
+`data/` must be writable by the API container (`USER nobody` → uid **65534**).  
+If UI shows `open /data/update.requested: permission denied`:
+
+```bash
+sudo bash /opt/accessguard/scripts/fix-perms.sh
+# or:
+sudo chown -R 65534:65534 /opt/accessguard/data /opt/accessguard/backups
+sudo chmod 0775 /opt/accessguard/data /opt/accessguard/backups
+```
+
 ## Agent packages
 
 1. Build agent binaries for windows/linux.

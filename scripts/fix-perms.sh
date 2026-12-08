@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Restore executable bits on shell scripts after git checkout (Windows/WSL often drops +x).
+# Restore executable bits and data dir ownership for the API container (USER nobody = 65534).
 # Safe to re-run. Usage: sudo bash /opt/accessguard/scripts/fix-perms.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# Must match server/Dockerfile USER nobody
+API_UID="${AG_API_UID:-65534}"
+API_GID="${AG_API_GID:-65534}"
 
 fix_dir() {
   local dir="$1"
   [[ -d "$dir" ]] || return 0
-  # Prefer glob; fall back quietly if empty
   shopt -s nullglob
   local files=("$dir"/*.sh)
   if ((${#files[@]})); then
@@ -18,13 +20,24 @@ fix_dir() {
   shopt -u nullglob
 }
 
+fix_data_perms() {
+  mkdir -p "$ROOT/data/updates" "$ROOT/backups"
+  chown -R "${API_UID}:${API_GID}" "$ROOT/data" "$ROOT/backups" 2>/dev/null || true
+  chmod 0775 "$ROOT/data" "$ROOT/backups" 2>/dev/null || true
+  chmod 0775 "$ROOT/data/updates" 2>/dev/null || true
+  # Keep bootstrap password private if present
+  if [[ -f "$ROOT/data/initial_admin_password.txt" ]]; then
+    chmod 0600 "$ROOT/data/initial_admin_password.txt" 2>/dev/null || true
+  fi
+  echo "data_perms=uid=${API_UID} gid=${API_GID} under ${ROOT}/data"
+}
+
 fix_dir "$ROOT/scripts"
 fix_dir "$ROOT/integrations/linux-pam/tests"
-# install-agent-linux.sh is under scripts/ already covered by fix_dir scripts
+fix_data_perms
 
-# systemd units should be readable
 if [[ -d "$ROOT/packaging/systemd" ]]; then
   chmod a+r "$ROOT/packaging/systemd"/* 2>/dev/null || true
 fi
 
-echo "script permissions restored under ${ROOT}"
+echo "permissions restored under ${ROOT}"

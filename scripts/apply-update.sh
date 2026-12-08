@@ -12,6 +12,9 @@ DEPLOY="${ROOT}/deploy"
 AG_PORT="${AG_PORT:-443}"
 
 mkdir -p "$ROOT/data" "$BACKUP_DIR"
+# API runs as nobody (65534); keep data writable for update.requested / progress.
+chown -R 65534:65534 "$ROOT/data" "$BACKUP_DIR" 2>/dev/null || true
+chmod 0775 "$ROOT/data" "$BACKUP_DIR" 2>/dev/null || true
 exec >>"$LOG" 2>&1
 
 fix_script_perms() {
@@ -24,6 +27,8 @@ fix_script_perms() {
     chmod a+x "$dir"/*.sh 2>/dev/null || true
     echo "script_perms=fixed under ${dir}"
   fi
+  chown -R 65534:65534 "$ROOT/data" "$BACKUP_DIR" 2>/dev/null || true
+  chmod 0775 "$ROOT/data" "$BACKUP_DIR" 2>/dev/null || true
 }
 
 refresh_systemd_units() {
@@ -163,6 +168,8 @@ if [[ -d "$ROOT/.git" ]]; then
   git -C "$ROOT" rev-parse HEAD > "$ROOT/data/installed.commit"
   chmod 0664 "$ROOT/data/installed.commit" 2>/dev/null || true
 fi
+chown -R 65534:65534 "$ROOT/data" "$BACKUP_DIR" 2>/dev/null || true
+chmod 0775 "$ROOT/data" "$BACKUP_DIR" 2>/dev/null || true
 
 set_progress 70 tls "Ensuring self-signed TLS certificate"
 bash "$ROOT/scripts/ensure-tls-cert.sh" || true
