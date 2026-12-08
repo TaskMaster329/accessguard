@@ -25,6 +25,7 @@ type App struct {
 	telegramOffset sync.Map // providerID -> int64 update offset
 	telegramProbes sync.Map // probeID -> *telegramProbeWaiter
 	telegramPollMu sync.Mutex
+	githubCache    githubReleaseCache
 }
 
 func New(cfg config.Config, db *pgxpool.Pool, log *slog.Logger, masterKey []byte) *App {

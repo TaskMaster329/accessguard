@@ -219,6 +219,7 @@ const en: Dictionary = {
     channel: 'Channel',
     checksum: 'SHA-256',
     released: 'Released',
+    idleHint: 'Press Check, then Update. Progress appears here.',
   },
   errors: {
     unauthorized: 'Auth required',

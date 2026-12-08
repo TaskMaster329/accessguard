@@ -8,10 +8,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
+type githubReleaseCache struct {
+	mu      sync.Mutex
+	at      time.Time
+	payload map[string]any
+}
+
 func (a *App) githubRepo() string {
+	if a.Cfg.GitHubRepo != "" {
+		return a.Cfg.GitHubRepo
+	}
 	if v := os.Getenv("GITHUB_REPO"); v != "" {
 		return v
 	}
@@ -19,7 +29,10 @@ func (a *App) githubRepo() string {
 }
 
 func (a *App) githubToken() string {
-	return os.Getenv("GITHUB_TOKEN")
+	if t := os.Getenv("GITHUB_TOKEN"); t != "" {
+		return t
+	}
+	return ""
 }
 
 func semverNewer(latest, current string) bool {
@@ -47,6 +60,14 @@ func semverNewer(latest, current string) bool {
 	return false
 }
 
+func cloneUpdateMap(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in)+4)
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
 func (a *App) checkGitHubUpdate() map[string]any {
 	repo := a.githubRepo()
 	cur := a.Cfg.AppVersion
@@ -60,46 +81,71 @@ func (a *App) checkGitHubUpdate() map[string]any {
 		out["message"] = "GITHUB_REPO not set"
 		return out
 	}
-	req, err := http.NewRequest(http.MethodGet, "https://api.github.com/repos/"+repo+"/releases?per_page=20", nil)
-	if err != nil {
-		out["error"] = err.Error()
-		return out
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "accessguard-server")
-	if t := a.githubToken(); t != "" {
-		req.Header.Set("Authorization", "Bearer "+t)
-	}
+
 	client := &http.Client{Timeout: 20 * time.Second}
-	res, err := client.Do(req)
+	do := func(url string) (*http.Response, []byte, error) {
+		req, err := http.NewRequest(http.MethodGet, url, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", "accessguard-server")
+		if t := a.githubToken(); t != "" {
+			req.Header.Set("Authorization", "Bearer "+t)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+		_ = res.Body.Close()
+		return res, body, nil
+	}
+
+	// Prefer /releases/latest (1 call) then fall back to list.
+	res, body, err := do("https://api.github.com/repos/" + repo + "/releases/latest")
+	var latest map[string]any
 	if err != nil {
 		out["error"] = err.Error()
-		out["message"] = "GitHub check failed"
+		out["message"] = "GitHub unreachable"
 		return out
 	}
-	defer res.Body.Close()
-	body, _ := io.ReadAll(res.Body)
-	if res.StatusCode >= 300 {
-		out["error"] = fmt.Sprintf("GitHub API %d", res.StatusCode)
-		out["message"] = "GitHub check failed"
-		return out
-	}
-	var releases []map[string]any
-	if err := json.Unmarshal(body, &releases); err != nil {
-		out["error"] = err.Error()
-		return out
-	}
-	var latest map[string]any
-	for _, r := range releases {
-		if pr, _ := r["prerelease"].(bool); pr {
-			continue
+	if res.StatusCode == http.StatusOK {
+		_ = json.Unmarshal(body, &latest)
+	} else if res.StatusCode == http.StatusNotFound {
+		res2, body2, err2 := do("https://api.github.com/repos/" + repo + "/releases?per_page=20")
+		if err2 != nil {
+			out["error"] = err2.Error()
+			out["message"] = "GitHub unreachable"
+			return out
 		}
-		if dr, _ := r["draft"].(bool); dr {
-			continue
+		if res2.StatusCode >= 300 {
+			out["error"] = fmt.Sprintf("GitHub API %d: %s", res2.StatusCode, strings.TrimSpace(string(body2)))
+			out["message"] = githubFailMessage(res2.StatusCode)
+			return out
 		}
-		latest = r
-		break
+		var releases []map[string]any
+		if err := json.Unmarshal(body2, &releases); err != nil {
+			out["error"] = err.Error()
+			out["message"] = "GitHub parse failed"
+			return out
+		}
+		for _, r := range releases {
+			if pr, _ := r["prerelease"].(bool); pr {
+				continue
+			}
+			if dr, _ := r["draft"].(bool); dr {
+				continue
+			}
+			latest = r
+			break
+		}
+	} else {
+		out["error"] = fmt.Sprintf("GitHub API %d: %s", res.StatusCode, strings.TrimSpace(string(body)))
+		out["message"] = githubFailMessage(res.StatusCode)
+		return out
 	}
+
 	if latest == nil {
 		out["message"] = "No stable releases"
 		return out
@@ -120,17 +166,64 @@ func (a *App) checkGitHubUpdate() map[string]any {
 	return out
 }
 
-func (a *App) handleServerUpdatesStatus(w http.ResponseWriter, r *http.Request, _ *adminCtx) {
+func githubFailMessage(code int) string {
+	switch code {
+	case http.StatusForbidden, http.StatusTooManyRequests:
+		return "GitHub rate limit — set GITHUB_TOKEN or wait"
+	case http.StatusNotFound:
+		return "GitHub repo/releases not found"
+	default:
+		return "GitHub check failed"
+	}
+}
+
+func (a *App) checkGitHubUpdateCached(force bool) map[string]any {
+	a.githubCache.mu.Lock()
+	defer a.githubCache.mu.Unlock()
+
+	fresh := a.githubCache.payload != nil && time.Since(a.githubCache.at) < 5*time.Minute
+	if !force && fresh {
+		return cloneUpdateMap(a.githubCache.payload)
+	}
+
 	payload := a.checkGitHubUpdate()
+	if _, hasErr := payload["error"]; !hasErr {
+		a.githubCache.payload = cloneUpdateMap(payload)
+		a.githubCache.at = time.Now()
+		return cloneUpdateMap(payload)
+	}
+
+	// Keep last good result so Apply still works under rate limit.
+	if a.githubCache.payload != nil {
+		out := cloneUpdateMap(a.githubCache.payload)
+		out["warning"] = payload["message"]
+		out["error"] = payload["error"]
+		out["cached"] = true
+		out["cache_age_sec"] = int(time.Since(a.githubCache.at).Seconds())
+		if out["message"] == nil || out["message"] == "" {
+			out["message"] = a.githubCache.payload["message"]
+		}
+		return out
+	}
+	return payload
+}
+
+func (a *App) attachUpdateProgress(payload map[string]any) {
 	marker := filepath.Join(a.Cfg.DataDir, "update.requested")
 	progressPath := filepath.Join(a.Cfg.DataDir, "update.progress")
 	_, err := os.Stat(marker)
 	payload["update_pending"] = err == nil
 	if b, err := os.ReadFile(progressPath); err == nil {
-		var prog any
-		_ = json.Unmarshal(b, &prog)
-		payload["progress"] = prog
+		var prog map[string]any
+		if json.Unmarshal(b, &prog) == nil {
+			payload["progress"] = prog
+		}
 	}
+}
+
+func (a *App) handleServerUpdatesStatus(w http.ResponseWriter, r *http.Request, _ *adminCtx) {
+	payload := a.checkGitHubUpdateCached(false)
+	a.attachUpdateProgress(payload)
 	writeJSON(w, http.StatusOK, payload)
 }
 
@@ -138,11 +231,13 @@ func (a *App) handleServerUpdatesCheck(w http.ResponseWriter, r *http.Request, a
 	_, _ = a.DB.Exec(r.Context(), `
 		INSERT INTO audit_events(actor, action, object, source_ip, result)
 		VALUES($1,'update.checked','server',$2,'ok')`, ac.Email, clientIP(r))
-	a.handleServerUpdatesStatus(w, r, ac)
+	payload := a.checkGitHubUpdateCached(true)
+	a.attachUpdateProgress(payload)
+	writeJSON(w, http.StatusOK, payload)
 }
 
 func (a *App) requestHostUpdate(w http.ResponseWriter, r *http.Request, ac *adminCtx, hard bool) {
-	info := a.checkGitHubUpdate()
+	info := a.checkGitHubUpdateCached(false)
 	if a.githubRepo() == "" {
 		writeErr(w, http.StatusBadRequest, "GITHUB_REPO not set")
 		return
@@ -157,8 +252,8 @@ func (a *App) requestHostUpdate(w http.ResponseWriter, r *http.Request, ac *admi
 			target = v
 		}
 	}
-	if target == "" {
-		writeErr(w, http.StatusBadRequest, "no target version")
+	if target == "" && !hard {
+		writeErr(w, http.StatusBadRequest, "no target version — press Check first")
 		return
 	}
 	if !hard {
@@ -171,9 +266,8 @@ func (a *App) requestHostUpdate(w http.ResponseWriter, r *http.Request, ac *admi
 	marker := filepath.Join(a.Cfg.DataDir, "update.requested")
 	progress := filepath.Join(a.Cfg.DataDir, "update.progress")
 	_ = os.Remove(marker)
-	if hard {
-		_ = os.Remove(progress)
-	}
+	_ = os.Remove(progress)
+
 	mode := "normal"
 	hardFlag := "0"
 	if hard {
@@ -190,15 +284,18 @@ func (a *App) requestHostUpdate(w http.ResponseWriter, r *http.Request, ac *admi
 	prog := map[string]any{
 		"percent":   2,
 		"phase":     "queued",
-		"message":   "Waiting for host apply (systemd)…",
+		"message":   "В очереди systemd…",
+		"step":      1,
+		"steps":     updateStepsJSON(),
 		"mode":      mode,
+		"toVersion": target,
 		"updatedAt": time.Now().UTC().Format(time.RFC3339),
 		"done":      false,
 	}
 	if hard {
 		prog["percent"] = 0
 		prog["phase"] = "hard"
-		prog["message"] = "Hard update queued…"
+		prog["message"] = "Hard update в очереди…"
 	}
 	_ = os.WriteFile(progress, mustJSON(prog), 0o664)
 	_, _ = a.DB.Exec(r.Context(), `
@@ -210,9 +307,22 @@ func (a *App) requestHostUpdate(w http.ResponseWriter, r *http.Request, ac *admi
 		"ok":         true,
 		"hard":       hard,
 		"to_version": target,
-		"message":    "Update requested. Host will apply via systemd path unit.",
+		"message":    "Update requested",
 		"marker":     marker,
 	})
+}
+
+func updateStepsJSON() []map[string]string {
+	return []map[string]string{
+		{"id": "queued", "title": "Очередь", "desc": "Маркер update.requested, ждём systemd"},
+		{"id": "backup", "title": "Бэкап", "desc": "Дамп PostgreSQL в backups/"},
+		{"id": "fetch", "title": "Код", "desc": "git fetch / checkout релиза"},
+		{"id": "build", "title": "Сборка", "desc": "docker compose build"},
+		{"id": "tls", "title": "TLS", "desc": "Проверка сертификата nginx"},
+		{"id": "restart", "title": "Рестарт", "desc": "Перезапуск accessguard.service"},
+		{"id": "health", "title": "Health", "desc": "Проверка /api/health"},
+		{"id": "complete", "title": "Готово", "desc": "Обновление завершено"},
+	}
 }
 
 func (a *App) handleServerUpdatesApply(w http.ResponseWriter, r *http.Request, ac *adminCtx) {

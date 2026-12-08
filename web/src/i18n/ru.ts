@@ -217,6 +217,7 @@ const ru = {
     channel: 'Канал',
     checksum: 'SHA-256',
     released: 'Дата',
+    idleHint: 'Нажмите «Проверить», затем «Обновить». Прогресс появится здесь.',
   },
   errors: {
     unauthorized: 'Нужна авторизация',

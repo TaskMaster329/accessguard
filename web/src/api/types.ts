@@ -260,6 +260,12 @@ export interface AgentRelease {
   created_at: string;
 }
 
+export interface UpdateProgressStep {
+  id: string;
+  title: string;
+  desc: string;
+}
+
 export interface ServerUpdateStatus {
   configured: boolean;
   current_version: string;
@@ -271,11 +277,18 @@ export interface ServerUpdateStatus {
   html_url?: string;
   message?: string;
   error?: string;
+  warning?: string;
+  cached?: boolean;
+  cache_age_sec?: number;
   progress?: {
     percent?: number;
     phase?: string;
     message?: string;
     done?: boolean;
+    error?: string;
+    step?: number;
+    steps?: UpdateProgressStep[];
+    toVersion?: string;
   } | null;
 }
 

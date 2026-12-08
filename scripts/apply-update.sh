@@ -47,12 +47,29 @@ refresh_systemd_units() {
   echo "systemd_units=refreshed"
 }
 
+STEPS_JSON='[{"id":"queued","title":"Очередь","desc":"Маркер update.requested, ждём systemd"},{"id":"backup","title":"Бэкап","desc":"Дамп PostgreSQL в backups/"},{"id":"fetch","title":"Код","desc":"git fetch / checkout релиза"},{"id":"build","title":"Сборка","desc":"docker compose build"},{"id":"tls","title":"TLS","desc":"Проверка сертификата nginx"},{"id":"restart","title":"Рестарт","desc":"Перезапуск accessguard.service"},{"id":"health","title":"Health","desc":"Проверка /api/health"},{"id":"complete","title":"Готово","desc":"Обновление завершено"}]'
+
 set_progress() {
   local pct="$1" phase="$2" msg="$3"
-  local ts
+  local ts step=1
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  printf '{"percent":%s,"phase":"%s","message":"%s","updatedAt":"%s","done":false}\n' \
-    "$pct" "$phase" "$msg" "$ts" > "$PROGRESS"
+  case "$phase" in
+    queued|hard) step=1 ;;
+    backup) step=2 ;;
+    fetch|prepare) step=3 ;;
+    build) step=4 ;;
+    tls) step=5 ;;
+    restart) step=6 ;;
+    health|rollback) step=7 ;;
+    complete) step=8 ;;
+    *) step=1 ;;
+  esac
+  # Escape message for JSON
+  local esc
+  esc="$(printf '%s' "$msg" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  printf '{"percent":%s,"phase":"%s","message":"%s","step":%s,"steps":%s,"updatedAt":"%s","done":false}\n' \
+    "$pct" "$phase" "$esc" "$step" "$STEPS_JSON" "$ts" > "$PROGRESS"
+  chown 65534:65534 "$PROGRESS" 2>/dev/null || true
   echo "[progress] ${pct}% ${phase}: ${msg}"
 }
 
@@ -62,12 +79,13 @@ cleanup() {
   local ts
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   if [[ $ec -eq 0 ]]; then
-    printf '{"percent":100,"phase":"complete","message":"Update finished","updatedAt":"%s","done":true}\n' \
-      "$ts" > "$PROGRESS"
+    printf '{"percent":100,"phase":"complete","message":"Update finished","step":8,"steps":%s,"updatedAt":"%s","done":true}\n' \
+      "$STEPS_JSON" "$ts" > "$PROGRESS"
   else
-    printf '{"percent":0,"phase":"failed","message":"Update failed (exit %s) — see update.log","updatedAt":"%s","done":true,"error":"exit %s"}\n' \
-      "$ec" "$ts" "$ec" > "$PROGRESS"
+    printf '{"percent":0,"phase":"failed","message":"Update failed (exit %s) — see data/update.log","step":0,"steps":%s,"updatedAt":"%s","done":true,"error":"exit %s"}\n' \
+      "$ec" "$STEPS_JSON" "$ts" "$ec" > "$PROGRESS"
   fi
+  chown 65534:65534 "$PROGRESS" 2>/dev/null || true
   echo "==== $(date -Is) update finished exit=${ec} ===="
   exit "$ec"
 }

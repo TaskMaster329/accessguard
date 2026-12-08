@@ -1,9 +1,40 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, ApiError } from '../api/api';
-import type { AgentRelease, ServerUpdateStatus } from '../api/types';
+import type { AgentRelease, ServerUpdateStatus, UpdateProgressStep } from '../api/types';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { PageHeader } from '../components/PageHeader';
 import { useI18n } from '../i18n/I18nContext';
+
+const FALLBACK_STEPS: UpdateProgressStep[] = [
+  { id: 'queued', title: 'Очередь', desc: 'Маркер update.requested, ждём systemd' },
+  { id: 'backup', title: 'Бэкап', desc: 'Дамп PostgreSQL в backups/' },
+  { id: 'fetch', title: 'Код', desc: 'git fetch / checkout релиза' },
+  { id: 'build', title: 'Сборка', desc: 'docker compose build' },
+  { id: 'tls', title: 'TLS', desc: 'Проверка сертификата nginx' },
+  { id: 'restart', title: 'Рестарт', desc: 'Перезапуск accessguard.service' },
+  { id: 'health', title: 'Health', desc: 'Проверка /api/health' },
+  { id: 'complete', title: 'Готово', desc: 'Обновление завершено' },
+];
+
+function phaseIndex(phase: string | undefined, steps: UpdateProgressStep[]): number {
+  if (!phase) return -1;
+  const map: Record<string, string> = {
+    queued: 'queued',
+    hard: 'queued',
+    backup: 'backup',
+    fetch: 'fetch',
+    prepare: 'fetch',
+    build: 'build',
+    tls: 'tls',
+    restart: 'restart',
+    health: 'health',
+    rollback: 'health',
+    complete: 'complete',
+    failed: 'complete',
+  };
+  const id = map[phase] || phase;
+  return steps.findIndex((s) => s.id === id);
+}
 
 export function UpdatesPage() {
   const { t } = useI18n();
@@ -16,10 +47,7 @@ export function UpdatesPage() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [rels, st] = await Promise.all([
-        api.updates.list(),
-        api.updates.serverStatus(),
-      ]);
+      const [rels, st] = await Promise.all([api.updates.list(), api.updates.serverStatus()]);
       setItems(rels.items);
       setServer(st);
     } catch (err) {
@@ -33,7 +61,7 @@ export function UpdatesPage() {
     void load();
     const id = window.setInterval(() => {
       void api.updates.serverStatus().then(setServer).catch(() => undefined);
-    }, 4000);
+    }, 5000);
     return () => window.clearInterval(id);
   }, [load]);
 
@@ -63,6 +91,21 @@ export function UpdatesPage() {
     }
   }
 
+  const progress = server?.progress;
+  const steps = progress?.steps?.length ? progress.steps : FALLBACK_STEPS;
+  const activeIdx = useMemo(() => {
+    if (progress?.step && progress.step > 0) return Math.min(progress.step - 1, steps.length - 1);
+    return phaseIndex(progress?.phase, steps);
+  }, [progress, steps]);
+  const percent = Math.max(0, Math.min(100, progress?.percent ?? 0));
+  const running = Boolean(progress && !progress.done);
+  const failed = progress?.phase === 'failed' || Boolean(progress?.error);
+  const done = Boolean(progress?.done && !failed);
+
+  const canApply = Boolean(
+    server && (server.update_available || server.update_pending || (server.latest_version && server.cached)),
+  );
+
   return (
     <div className="page">
       <PageHeader
@@ -75,34 +118,87 @@ export function UpdatesPage() {
       />
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
 
-      <div className="card" style={{ marginBottom: '1.25rem' }}>
+      <div className="card" style={{ marginBottom: '1rem' }}>
         <h2 style={{ marginTop: 0 }}>{t.updates.serverTitle}</h2>
-        {loading && !server ? <p>{t.common.loading}</p> : null}
+        {loading && !server ? <p className="muted">{t.common.loading}</p> : null}
         {server ? (
           <>
-            <p>
-              {t.updates.current}: <strong>{server.current_version}</strong>
-              {server.latest_version ? (
-                <>
-                  {' · '}
-                  {t.updates.latest}: <strong>{server.latest_version}</strong>
-                </>
-              ) : null}
-            </p>
-            <p style={{ color: 'var(--muted)' }}>{server.message || server.error}</p>
-            {server.progress ? (
-              <p>
-                {server.progress.percent ?? 0}% · {server.progress.phase} — {server.progress.message}
+            <div className="update-meta">
+              <div>
+                <span className="muted">{t.updates.current}</span>
+                <strong> {server.current_version}</strong>
+              </div>
+              <div>
+                <span className="muted">{t.updates.latest}</span>
+                <strong> {server.latest_version || '—'}</strong>
+              </div>
+              {server.repository ? <div className="muted mono">{server.repository}</div> : null}
+            </div>
+
+            {server.error && !server.cached ? (
+              <div className="alert alert-error" style={{ marginTop: '0.75rem' }}>
+                {server.message || server.error}
+              </div>
+            ) : null}
+            {server.warning || (server.error && server.cached) ? (
+              <div className="alert alert-success" style={{ marginTop: '0.75rem' }}>
+                {server.message}
+                {server.warning ? ` · ${server.warning}` : ''}
+                {server.cached ? ` · cache ${server.cache_age_sec ?? 0}s` : ''}
+              </div>
+            ) : null}
+            {!server.error && !server.warning ? (
+              <p className="muted" style={{ marginTop: '0.5rem' }}>
+                {server.message}
               </p>
             ) : null}
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+
+            <div className="update-toolbar">
+              {steps.map((step, i) => {
+                let state: 'todo' | 'active' | 'done' | 'fail' = 'todo';
+                if (failed && i === activeIdx) state = 'fail';
+                else if (done || (activeIdx >= 0 && i < activeIdx)) state = 'done';
+                else if (running && i === activeIdx) state = 'active';
+                else if (done && i === steps.length - 1) state = 'done';
+                return (
+                  <div key={step.id} className={`update-step ${state}`}>
+                    <div className="update-step-index">{i + 1}</div>
+                    <div className="update-step-body">
+                      <div className="update-step-title">{step.title}</div>
+                      <div className="update-step-desc">{step.desc}</div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {(running || done || failed) && progress ? (
+              <div className="update-progress">
+                <div className="update-progress-bar">
+                  <div
+                    className={`update-progress-fill${failed ? ' bad' : done ? ' ok' : ''}`}
+                    style={{ width: `${failed ? 100 : percent}%` }}
+                  />
+                </div>
+                <div className="update-progress-label">
+                  <span>
+                    {percent}% · {progress.phase}
+                  </span>
+                  <span>{progress.message}</span>
+                </div>
+              </div>
+            ) : (
+              <p className="muted">{t.updates.idleHint}</p>
+            )}
+
+            <div className="inline-actions" style={{ marginTop: '0.85rem' }}>
               <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void check()}>
                 {t.updates.check}
               </button>
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={busy || (!server.update_available && !server.update_pending)}
+                disabled={busy || (!canApply && !server.update_pending)}
                 onClick={() => void apply(false)}
               >
                 {t.updates.apply}

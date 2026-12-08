@@ -505,6 +505,111 @@ table.data-table tbody tr:hover {
   font-size: 0.8rem;
 }
 
+.update-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
+  align-items: baseline;
+  font-size: 0.9rem;
+}
+.update-toolbar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin: 1rem 0 0.75rem;
+}
+@media (max-width: 960px) {
+  .update-toolbar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.update-step {
+  display: flex;
+  gap: 0.55rem;
+  align-items: flex-start;
+  padding: 0.55rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  min-height: 4.2rem;
+}
+.update-step-index {
+  flex: 0 0 auto;
+  width: 1.45rem;
+  height: 1.45rem;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: #d9e2ec;
+  color: var(--text);
+}
+.update-step-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.update-step-desc {
+  font-size: 0.72rem;
+  color: var(--muted);
+  line-height: 1.35;
+  margin-top: 0.12rem;
+}
+.update-step.active {
+  border-color: var(--primary);
+  background: #eef5fb;
+  box-shadow: inset 0 0 0 1px rgba(33, 94, 140, 0.15);
+}
+.update-step.active .update-step-index {
+  background: var(--primary);
+  color: #fff;
+}
+.update-step.done {
+  border-color: #b7e4c7;
+  background: #eefbf4;
+}
+.update-step.done .update-step-index {
+  background: var(--ok);
+  color: #fff;
+}
+.update-step.fail {
+  border-color: #f0c2c0;
+  background: #fff5f5;
+}
+.update-step.fail .update-step-index {
+  background: var(--bad);
+  color: #fff;
+}
+.update-progress {
+  margin-top: 0.35rem;
+}
+.update-progress-bar {
+  height: 0.55rem;
+  border-radius: 999px;
+  background: #e4ebf2;
+  overflow: hidden;
+}
+.update-progress-fill {
+  height: 100%;
+  background: var(--primary);
+  transition: width 0.35s ease;
+}
+.update-progress-fill.ok {
+  background: var(--ok);
+}
+.update-progress-fill.bad {
+  background: var(--bad);
+}
+.update-progress-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-top: 0.35rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
 @media (max-width: 900px) {
   .app-shell {
     flex-direction: column;
