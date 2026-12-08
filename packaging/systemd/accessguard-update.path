@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch AccessGuard update requests
+
+[Path]
+PathChanged=/opt/accessguard/data/update.requested
+Unit=accessguard-update.service
+
+[Install]
+WantedBy=multi-user.target

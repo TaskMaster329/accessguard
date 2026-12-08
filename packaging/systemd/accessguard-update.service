@@ -1,0 +1,9 @@
+[Unit]
+Description=AccessGuard apply update
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+Nice=10
+Environment=AG_INSTALL_DIR=/opt/accessguard
+ExecStart=/bin/bash /opt/accessguard/scripts/apply-update.sh

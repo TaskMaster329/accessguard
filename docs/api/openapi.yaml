@@ -1,0 +1,96 @@
+openapi: 3.0.3
+info:
+  title: AccessGuard API
+  version: 0.1.0
+  description: Centralized access approval system API (v1)
+servers:
+  - url: /api/v1
+paths:
+  /admin/auth/login:
+    post:
+      summary: Admin login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        '200':
+          description: Session cookie + CSRF
+  /admin/auth/logout:
+    post:
+      summary: Admin logout
+      responses: { '200': { description: ok } }
+  /admin/auth/me:
+    get:
+      summary: Current admin profile
+      responses: { '200': { description: profile } }
+  /admin/dashboard:
+    get:
+      summary: Dashboard stats
+      responses: { '200': { description: stats } }
+  /admin/devices:
+    get:
+      summary: List devices
+      responses: { '200': { description: list } }
+    post:
+      summary: Create device
+      responses: { '200': { description: device } }
+  /admin/devices/{id}/enrollment-tokens:
+    post:
+      summary: Issue one-time enrollment token
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses: { '200': { description: token } }
+  /admin/approvals:
+    get:
+      summary: List approval requests
+      responses: { '200': { description: list } }
+  /admin/approvals/{id}/approve:
+    post:
+      summary: Approve request
+      responses: { '200': { description: request } }
+  /admin/approvals/{id}/deny:
+    post:
+      summary: Deny request
+      responses: { '200': { description: request } }
+  /admin/approvals/stream:
+    get:
+      summary: SSE stream of approval events
+      responses: { '200': { description: text/event-stream } }
+  /public/approvals/{id}/decide:
+    post:
+      summary: Decide via one-time action token
+      responses: { '200': { description: decision } }
+  /agent/enroll:
+    post:
+      summary: Device enrollment
+      responses: { '200': { description: device credentials } }
+  /agent/approvals:
+    post:
+      summary: Create approval request
+      responses: { '200': { description: pending request } }
+  /agent/approvals/{id}/wait:
+    get:
+      summary: Long-poll approval status
+      responses: { '200': { description: status } }
+  /agent/heartbeat:
+    post:
+      summary: Agent heartbeat
+      responses: { '200': { description: ok } }
+  /agent/break-glass/events:
+    post:
+      summary: Sync break-glass events
+      responses: { '200': { description: acked ids } }
+  /agent/updates/check:
+    get:
+      summary: Check agent update
+      responses: { '200': { description: metadata } }

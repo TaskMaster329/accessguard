@@ -1,0 +1,78 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-accessguard}
+      POSTGRES_USER: ${POSTGRES_USER:-accessguard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - ag_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-accessguard} -d ${POSTGRES_DB:-accessguard}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [accessguard]
+
+  api:
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+    image: ${API_IMAGE:-accessguard-api}:${APP_VERSION:-0.1.0}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-accessguard}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-accessguard}?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?set SECRETS_MASTER_KEY}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@accessguard.local}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      APP_VERSION: ${APP_VERSION:-0.1.0}
+      GITHUB_REPO: ${GITHUB_REPO:-TaskMaster329/accessguard}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      APPROVAL_DEFAULT_TTL_SECONDS: ${APPROVAL_DEFAULT_TTL_SECONDS:-120}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      DATA_DIR: /data
+      LISTEN_ADDR: ":8080"
+    volumes:
+      - ../data:/data
+      - ag_updates:/data/updates
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks: [accessguard]
+
+  web:
+    build:
+      context: ../web
+      dockerfile: Dockerfile
+    image: ${FRONTEND_IMAGE:-accessguard-web}:${APP_VERSION:-0.1.0}
+    restart: unless-stopped
+    depends_on: [api]
+    networks: [accessguard]
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "${AG_PORT:-443}:443"
+      - "${AG_HTTP_PORT:-80}:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+    depends_on: [api, web]
+    networks: [accessguard]
+
+volumes:
+  ag_pg:
+  ag_updates:
+
+networks:
+  accessguard:
+    driver: bridge

@@ -1,0 +1,208 @@
+export type AdminStatus = 'active' | 'blocked';
+export type DeviceStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'disabled'
+  | 'revoked'
+  | 'offline';
+export type UserStatus = 'active' | 'blocked' | 'deleted';
+export type ApprovalStatus = 'PENDING' | 'APPROVED' | 'DENIED' | 'EXPIRED' | 'CANCELLED';
+export type ProviderKind = 'telegram' | 'smtp';
+
+export interface AdminProfile {
+  id: string;
+  email: string;
+  display_name: string;
+  status: AdminStatus;
+  must_reset_password: boolean;
+  roles: string[];
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface LoginResponse {
+  csrf_token: string;
+  admin: AdminProfile;
+}
+
+export interface DashboardStats {
+  devices_total: number;
+  devices_pending: number;
+  devices_offline: number;
+  users_total: number;
+  approvals_pending: number;
+  approvals_approved_24h: number;
+  approvals_denied_24h: number;
+  audit_events_24h: number;
+  approvals_by_hour?: { hour: string; approved: number; denied: number }[];
+  devices_by_status?: { status: string; count: number }[];
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  hostname: string;
+  os_family: '' | 'windows' | 'linux';
+  status: DeviceStatus;
+  agent_version: string;
+  cert_fingerprint?: string | null;
+  last_seen_at?: string | null;
+  group_id?: string | null;
+  enrollment_approved_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EnrollmentTokenResponse {
+  token: string;
+  expires_at: string;
+}
+
+export interface User {
+  id: string;
+  username: string;
+  domain: string;
+  display_name: string;
+  email?: string | null;
+  telegram_chat_id?: string | null;
+  status: UserStatus;
+  source_name?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  user_id?: string | null;
+  device_id: string;
+  device_name?: string;
+  session_id: string;
+  auth_type: string;
+  source_ip: string;
+  status: ApprovalStatus;
+  username_hint: string;
+  domain_hint: string;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface NotificationProvider {
+  id: string;
+  kind: ProviderKind;
+  name: string;
+  enabled: boolean;
+  last_health: string;
+  last_checked_at?: string | null;
+  config?: ProviderConfigPublic;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Non-secret provider settings returned by the API. */
+export interface ProviderConfigPublic {
+  bot_username?: string;
+  smtp_host?: string;
+  smtp_port?: number;
+  smtp_from?: string;
+  smtp_tls?: boolean;
+  has_bot_token?: boolean;
+  has_smtp_password?: boolean;
+}
+
+export interface ProviderCreatePayload {
+  kind: ProviderKind;
+  name: string;
+  enabled: boolean;
+  config: Record<string, string | number | boolean>;
+}
+
+export interface ProviderUpdatePayload {
+  name?: string;
+  enabled?: boolean;
+  config?: Record<string, string | number | boolean>;
+}
+
+export interface TestConnectionResult {
+  ok: boolean;
+  message: string;
+}
+
+export interface Role {
+  id: string;
+  name: string;
+  description: string;
+  is_system: boolean;
+  permissions: string[];
+  created_at: string;
+}
+
+export interface Permission {
+  code: string;
+  description: string;
+}
+
+export interface SecuritySettings {
+  approval_ttl_seconds: number;
+  max_notification_retries: number;
+  enrollment_token_ttl_minutes: number;
+  rate_limit_login_per_min: number;
+  min_agent_version: string;
+  updated_at: string;
+}
+
+export interface AuditEvent {
+  id: string;
+  ts_utc: string;
+  actor: string;
+  action: string;
+  object: string;
+  source_ip: string;
+  result: string;
+  correlation_id: string;
+  detail: Record<string, unknown>;
+}
+
+export interface AgentRelease {
+  id: string;
+  version: string;
+  os_family: 'windows' | 'linux';
+  checksum_sha256: string;
+  channel: string;
+  min_server: string;
+  created_at: string;
+}
+
+export interface ServerUpdateStatus {
+  configured: boolean;
+  current_version: string;
+  latest_version?: string;
+  latest_tag?: string;
+  update_available: boolean;
+  update_pending?: boolean;
+  repository?: string;
+  html_url?: string;
+  message?: string;
+  error?: string;
+  progress?: {
+    percent?: number;
+    phase?: string;
+    message?: string;
+    done?: boolean;
+  } | null;
+}
+
+export interface Paginated<T> {
+  items: T[];
+  total?: number;
+  next_cursor?: string | null;
+}
+
+export interface ApiErrorBody {
+  error?: string;
+  message?: string;
+  code?: string;
+}

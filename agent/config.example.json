@@ -1,0 +1,12 @@
+{
+  "server_url": "https://accessguard.corp.local",
+  "ca_bundle": "",
+  "proxy_url": "",
+  "enrollment_token": "PASTE_ONE_TIME_TOKEN",
+  "device_id": "",
+  "device_token": "",
+  "state_dir": "/etc/accessguard",
+  "agent_version": "0.1.0",
+  "os_family": "linux",
+  "insecure_tls": false
+}
