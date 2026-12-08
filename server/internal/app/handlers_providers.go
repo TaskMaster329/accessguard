@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/accessguard/accessguard/server/internal/crypto"
@@ -352,20 +353,24 @@ func (a *App) handlePatchRole(w http.ResponseWriter, r *http.Request, ac *adminC
 
 func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request, _ *adminCtx) {
 	var ttl, retries, enrollTTL, rateLimit int
-	var minAgent string
+	var minAgent, publicURL string
 	var updated time.Time
 	_ = a.DB.QueryRow(r.Context(), `
 		SELECT approval_ttl_seconds, max_notification_retries, enrollment_token_ttl_minutes,
-		       rate_limit_login_per_min, min_agent_version, updated_at
+		       rate_limit_login_per_min, min_agent_version, coalesce(public_base_url,''), updated_at
 		FROM security_settings WHERE id=1`).
-		Scan(&ttl, &retries, &enrollTTL, &rateLimit, &minAgent, &updated)
+		Scan(&ttl, &retries, &enrollTTL, &rateLimit, &minAgent, &publicURL, &updated)
+	if strings.TrimSpace(publicURL) == "" {
+		publicURL = a.Cfg.PublicBaseURL
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"approval_ttl_seconds":           ttl,
-		"max_notification_retries":       retries,
-		"enrollment_token_ttl_minutes":   enrollTTL,
-		"rate_limit_login_per_min":       rateLimit,
-		"min_agent_version":              minAgent,
-		"updated_at":                     updated,
+		"approval_ttl_seconds":         ttl,
+		"max_notification_retries":     retries,
+		"enrollment_token_ttl_minutes": enrollTTL,
+		"rate_limit_login_per_min":     rateLimit,
+		"min_agent_version":            minAgent,
+		"public_base_url":              strings.TrimRight(strings.TrimSpace(publicURL), "/"),
+		"updated_at":                   updated,
 	})
 }
 
@@ -381,9 +386,15 @@ func (a *App) handlePatchSettings(w http.ResponseWriter, r *http.Request, ac *ad
 		"enrollment_token_ttl_minutes": "enrollment_token_ttl_minutes",
 		"rate_limit_login_per_min":     "rate_limit_login_per_min",
 		"min_agent_version":            "min_agent_version",
+		"public_base_url":              "public_base_url",
 	}
 	for jsonKey, col := range fields {
 		if v, ok := req[jsonKey]; ok {
+			if jsonKey == "public_base_url" {
+				if s, ok := v.(string); ok {
+					v = strings.TrimRight(strings.TrimSpace(s), "/")
+				}
+			}
 			_, _ = a.DB.Exec(r.Context(), `UPDATE security_settings SET `+col+`=$1, updated_at=now() WHERE id=1`, v)
 		}
 	}

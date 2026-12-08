@@ -234,6 +234,7 @@ export interface SecuritySettings {
   enrollment_token_ttl_minutes: number;
   rate_limit_login_per_min: number;
   min_agent_version: string;
+  public_base_url: string;
   updated_at: string;
 }
 

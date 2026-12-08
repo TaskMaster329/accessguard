@@ -21,10 +21,13 @@ export function DeployAgentsPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [serverUrl, setServerUrl] = useState('');
 
   const loadInfo = useCallback(async () => {
     try {
-      setInfo(await api.deploy.info());
+      const next = await api.deploy.info();
+      setInfo(next);
+      setServerUrl(next.public_base_url || '');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t.errors.network);
     }
@@ -33,6 +36,27 @@ export function DeployAgentsPage() {
   useEffect(() => {
     void loadInfo();
   }, [loadInfo]);
+
+  async function goNext() {
+    setError(null);
+    const url = serverUrl.trim().replace(/\/+$/, '');
+    if (method === 'server') {
+      if (!url) {
+        setError(t.deploy.serverUrl);
+        return;
+      }
+      try {
+        if (url !== (info?.public_base_url || '')) {
+          await api.security.update({ public_base_url: url });
+          setInfo((prev) => (prev ? { ...prev, public_base_url: url } : prev));
+        }
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : t.errors.network);
+        return;
+      }
+    }
+    setStep(2);
+  }
 
   async function onDeploy(e: FormEvent) {
     e.preventDefault();
@@ -98,10 +122,19 @@ export function DeployAgentsPage() {
                 </button>
               </div>
             </div>
-            {info && method === 'server' ? (
-              <p className="muted mono" style={{ marginTop: 0 }}>{info.public_base_url}</p>
+            {method === 'server' ? (
+              <div className="field">
+                <label>{t.deploy.serverUrl}</label>
+                <input
+                  className="mono"
+                  required
+                  placeholder="https://accessguard.example.com"
+                  value={serverUrl}
+                  onChange={(e) => setServerUrl(e.target.value)}
+                />
+              </div>
             ) : null}
-            <button type="button" className="btn btn-primary" onClick={() => setStep(2)}>
+            <button type="button" className="btn btn-primary" onClick={() => void goNext()}>
               {t.deploy.next}
             </button>
           </>

@@ -272,6 +272,7 @@ CREATE TABLE security_settings (
     enrollment_token_ttl_minutes INT NOT NULL DEFAULT 60,
     rate_limit_login_per_min INT NOT NULL DEFAULT 20,
     min_agent_version TEXT NOT NULL DEFAULT '0.1.0',
+    public_base_url TEXT NOT NULL DEFAULT '',
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

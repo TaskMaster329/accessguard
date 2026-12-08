@@ -191,6 +191,7 @@ const ru = {
     enrollmentTtl: 'TTL enrollment (мин)',
     rateLimit: 'Лимит входа / мин',
     minAgent: 'Мин. версия агента',
+    publicBaseUrl: 'URL сервера (агенты)',
     saved: 'Сохранено',
   },
   audit: {

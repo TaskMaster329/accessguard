@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -10,6 +11,16 @@ import (
 	"github.com/google/uuid"
 )
 
+func (a *App) publicBaseURL(ctx context.Context) string {
+	var url string
+	_ = a.DB.QueryRow(ctx, `SELECT coalesce(public_base_url,'') FROM security_settings WHERE id=1`).Scan(&url)
+	url = strings.TrimRight(strings.TrimSpace(url), "/")
+	if url != "" {
+		return url
+	}
+	return strings.TrimRight(strings.TrimSpace(a.Cfg.PublicBaseURL), "/")
+}
+
 func (a *App) handleDeployInfo(w http.ResponseWriter, r *http.Request, _ *adminCtx) {
 	repo := a.Cfg.GitHubRepo
 	if repo == "" {
@@ -17,7 +28,7 @@ func (a *App) handleDeployInfo(w http.ResponseWriter, r *http.Request, _ *adminC
 	}
 	rawBase := "https://raw.githubusercontent.com/" + repo + "/main"
 	writeJSON(w, http.StatusOK, map[string]any{
-		"public_base_url":     a.Cfg.PublicBaseURL,
+		"public_base_url":     a.publicBaseURL(r.Context()),
 		"insecure_tls_hint":   a.Cfg.InsecureTLSHint,
 		"github_repo":         repo,
 		"linux_install_url":   rawBase + "/scripts/install-agent-linux.sh",
@@ -85,7 +96,7 @@ func (a *App) handleDeployDevice(w http.ResponseWriter, r *http.Request, ac *adm
 		VALUES($1,'device.deploy',$2,$3,'ok',$4)`, ac.Email, id.String(), clientIP(r),
 		mustJSON(map[string]string{"method": req.Method, "os": req.OSFamily}))
 
-	cmds := a.buildInstallCommands(req.OSFamily, req.Method, token)
+	cmds := a.buildInstallCommands(r.Context(), req.OSFamily, req.Method, token)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"device": map[string]any{
 			"id": id.String(), "name": req.Name, "hostname": req.Hostname,
@@ -102,13 +113,13 @@ func (a *App) handleDeployDevice(w http.ResponseWriter, r *http.Request, ac *adm
 	})
 }
 
-func (a *App) buildInstallCommands(osFamily, method, token string) map[string]string {
+func (a *App) buildInstallCommands(ctx context.Context, osFamily, method, token string) map[string]string {
 	repo := a.Cfg.GitHubRepo
 	if repo == "" {
 		repo = "TaskMaster329/accessguard"
 	}
 	raw := "https://raw.githubusercontent.com/" + repo + "/main"
-	server := a.Cfg.PublicBaseURL
+	server := a.publicBaseURL(ctx)
 	insecure := "0"
 	if a.Cfg.InsecureTLSHint {
 		insecure = "1"
@@ -213,7 +224,7 @@ func (a *App) handleEnrollmentTokenWithCommands(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, map[string]any{
 		"token":      token,
 		"expires_at": exp,
-		"commands":   a.buildInstallCommands(osFamily, method, token),
+		"commands":   a.buildInstallCommands(r.Context(), osFamily, method, token),
 	})
 }
 

@@ -36,6 +36,7 @@ export function SecurityPage() {
         enrollment_token_ttl_minutes: settings.enrollment_token_ttl_minutes,
         rate_limit_login_per_min: settings.rate_limit_login_per_min,
         min_agent_version: settings.min_agent_version,
+        public_base_url: settings.public_base_url,
       });
       setSettings(updated);
       setSaved(true);
@@ -78,6 +79,17 @@ export function SecurityPage() {
                 value={settings.min_agent_version}
                 onChange={(e) =>
                   setSettings({ ...settings, min_agent_version: e.target.value })
+                }
+              />
+            </div>
+            <div className="field">
+              <label>{t.security.publicBaseUrl}</label>
+              <input
+                className="mono"
+                placeholder="https://accessguard.example.com"
+                value={settings.public_base_url || ''}
+                onChange={(e) =>
+                  setSettings({ ...settings, public_base_url: e.target.value })
                 }
               />
             </div>

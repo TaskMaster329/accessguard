@@ -193,6 +193,7 @@ const en: Dictionary = {
     enrollmentTtl: 'Enrollment TTL (min)',
     rateLimit: 'Login rate limit / min',
     minAgent: 'Min agent version',
+    publicBaseUrl: 'Server URL (agents)',
     saved: 'Saved',
   },
   audit: {
