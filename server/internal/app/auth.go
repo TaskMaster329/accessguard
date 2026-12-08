@@ -232,7 +232,15 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request, ac *adminCtx) {
 		writeErr(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	writeJSON(w, http.StatusOK, p)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":                  p.ID,
+		"email":               p.Email,
+		"display_name":        p.DisplayName,
+		"status":              p.Status,
+		"must_reset_password": p.MustResetPassword,
+		"roles":               p.Roles,
+		"csrf_token":          ac.CSRF,
+	})
 }
 
 func (a *App) handleRecovery(w http.ResponseWriter, r *http.Request) {

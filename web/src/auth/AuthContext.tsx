@@ -24,24 +24,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [admin, setAdmin] = useState<AdminProfile | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const applyProfile = useCallback((profile: AdminProfile) => {
+    if (profile.csrf_token) {
+      setCsrfToken(profile.csrf_token);
+    }
+    const { csrf_token: _csrf, ...admin } = profile;
+    setAdmin(admin);
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
       const profile = await api.auth.me();
-      setAdmin(profile);
+      applyProfile(profile);
     } catch (err) {
       setAdmin(null);
       if (err instanceof ApiError && err.status === 401) {
         setCsrfToken(null);
       }
     }
-  }, []);
+  }, [applyProfile]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         const profile = await api.auth.me();
-        if (!cancelled) setAdmin(profile);
+        if (!cancelled) applyProfile(profile);
       } catch {
         if (!cancelled) {
           setAdmin(null);
@@ -54,7 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [applyProfile]);
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await api.auth.login({ email, password });

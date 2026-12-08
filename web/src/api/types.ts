@@ -17,6 +17,8 @@ export interface AdminProfile {
   status: AdminStatus;
   must_reset_password: boolean;
   roles: string[];
+  /** Present on /auth/me so POSTs work after page reload. */
+  csrf_token?: string;
 }
 
 export interface LoginRequest {

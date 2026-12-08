@@ -77,6 +77,7 @@ function errorMessage(body: unknown, fallback: string): string {
 export async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
+  retried = false,
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
   const headers = new Headers(options.headers);
@@ -85,7 +86,7 @@ export async function apiRequest<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  if (csrfToken && method !== 'GET' && method !== 'HEAD') {
+  if (method !== 'GET' && method !== 'HEAD' && csrfToken) {
     headers.set('X-CSRF-Token', csrfToken);
   }
 
@@ -103,11 +104,30 @@ export async function apiRequest<T>(
   const body = await parseJsonSafe(res);
 
   if (!res.ok) {
-    throw new ApiError(
-      res.status,
-      errorMessage(body, res.statusText || 'Request failed'),
-      body,
-    );
+    const msg = errorMessage(body, res.statusText || 'Request failed');
+    if (
+      res.status === 403 &&
+      msg.toLowerCase() === 'csrf' &&
+      !retried &&
+      path !== '/auth/login' &&
+      path !== '/auth/me'
+    ) {
+      try {
+        const meRes = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
+        const meBody = await parseJsonSafe(meRes);
+        if (meRes.ok && meBody && typeof meBody === 'object') {
+          const token = (meBody as { csrf_token?: string }).csrf_token;
+          if (token) {
+            setCsrfToken(token);
+            return apiRequest<T>(path, options, true);
+          }
+        }
+      } catch {
+        /* fall through */
+      }
+      setCsrfToken(null);
+    }
+    throw new ApiError(res.status, msg, body);
   }
 
   return body as T;
