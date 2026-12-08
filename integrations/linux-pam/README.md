@@ -2,6 +2,8 @@
 
 **Status: implemented (thin adapter)**
 
+Полная раскатка агента + PAM: [docs/linux-agent.md](../../docs/linux-agent.md).
+
 ## Behavior
 
 1. PAM stack authenticates password via `pam_unix` (or AD/LDAP modules).

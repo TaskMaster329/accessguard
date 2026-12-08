@@ -1,5 +1,6 @@
 [Unit]
 Description=AccessGuard Agent
+Documentation=https://github.com/TaskMaster329/accessguard/blob/main/docs/linux-agent.md
 After=network-online.target
 Wants=network-online.target
 
@@ -9,9 +10,15 @@ ExecStart=/usr/local/bin/accessguard-agent -config /etc/accessguard/agent.json
 Restart=always
 RestartSec=3
 User=root
+# Socket + state
+RuntimeDirectory=accessguard
+RuntimeDirectoryMode=0750
+ReadWritePaths=/etc/accessguard
+# Optional Break-Glass username (override via drop-in):
+# Environment=ACCESSGUARD_BREAKGLASS_USER=ag-breakglass
 NoNewPrivileges=true
-ProtectSystem=full
 ProtectHome=true
+ProtectSystem=full
 
 [Install]
 WantedBy=multi-user.target

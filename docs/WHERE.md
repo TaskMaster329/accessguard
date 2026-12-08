@@ -14,10 +14,11 @@
 
 ## Практический порядок внедрения
 
+См. полный план: [rollout.md](rollout.md). Linux-агент: [linux-agent.md](linux-agent.md).
+
 1. Сервер уже стоит → настроить **Уведомления** (Telegram и/или SMTP).
 2. Создать **пользователя** и привязать primary/fallback канал.
-3. **Устройства** → создать → enrollment token → на хосте `accessguard-agent -enroll`.
-4. В панели **Approve** устройство.
-5. Linux: поставить агент + `pam_accessguard.so` в PAM stack (после `pam_unix`).
-6. Windows: агент-сервис + Cred Provider DLL (после MSI/regsvr32 packaging).
-7. Проверить fail-closed: остановить сервер → вход должен запрещаться.
+3. **Устройства** → создать → enrollment token.
+4. На Linux: `scripts/install-agent-linux.sh` → в панели **Approve**.
+5. Windows: агент-сервис + Cred Provider DLL (после MSI/regsvr32 packaging).
+6. Проверить fail-closed: остановить сервер → вход должен запрещаться.

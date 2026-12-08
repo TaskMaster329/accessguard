@@ -39,6 +39,27 @@ After install:
 
 Shell scripts are marked executable in git (`100755`). After checkout on Windows/WSL the bit can be lost — `install.sh`, `apply-update.sh` and `manual-update.sh` call `fix-perms.sh` automatically.
 
+## Documentation (rollout)
+
+| Doc | Content |
+|-----|---------|
+| [docs/rollout.md](docs/rollout.md) | Полный порядок внедрения |
+| [docs/linux-agent.md](docs/linux-agent.md) | Пошаговая раскатка агента на Linux + PAM |
+| [docs/WHERE.md](docs/WHERE.md) | Где код и что делать дальше |
+| [docs/break-glass.md](docs/break-glass.md) | Аварийный доступ |
+| [docs/updates.md](docs/updates.md) | Обновления сервера |
+
+### Linux agent (кратко)
+
+```bash
+sudo AG_SERVER_URL='https://accessguard.example.local' \
+     AG_ENROLLMENT_TOKEN='TOKEN_FROM_UI' \
+     AG_INSECURE_TLS=1 \
+     bash <(curl -fsSL https://raw.githubusercontent.com/TaskMaster329/accessguard/main/scripts/install-agent-linux.sh)
+```
+
+Затем в UI: **Devices → Approve**. Подробности: [docs/linux-agent.md](docs/linux-agent.md).
+
 ## Updates
 
 ### From UI

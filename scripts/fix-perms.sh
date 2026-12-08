@@ -20,6 +20,7 @@ fix_dir() {
 
 fix_dir "$ROOT/scripts"
 fix_dir "$ROOT/integrations/linux-pam/tests"
+# install-agent-linux.sh is under scripts/ already covered by fix_dir scripts
 
 # systemd units should be readable
 if [[ -d "$ROOT/packaging/systemd" ]]; then
