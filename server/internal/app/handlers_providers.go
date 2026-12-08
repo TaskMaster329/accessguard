@@ -354,12 +354,14 @@ func (a *App) handlePatchRole(w http.ResponseWriter, r *http.Request, ac *adminC
 func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request, _ *adminCtx) {
 	var ttl, retries, enrollTTL, rateLimit int
 	var minAgent, publicURL string
+	var requireLogin bool
 	var updated time.Time
 	_ = a.DB.QueryRow(r.Context(), `
 		SELECT approval_ttl_seconds, max_notification_retries, enrollment_token_ttl_minutes,
-		       rate_limit_login_per_min, min_agent_version, coalesce(public_base_url,''), updated_at
+		       rate_limit_login_per_min, min_agent_version, coalesce(public_base_url,''),
+		       coalesce(require_login_approval,true), updated_at
 		FROM security_settings WHERE id=1`).
-		Scan(&ttl, &retries, &enrollTTL, &rateLimit, &minAgent, &publicURL, &updated)
+		Scan(&ttl, &retries, &enrollTTL, &rateLimit, &minAgent, &publicURL, &requireLogin, &updated)
 	if strings.TrimSpace(publicURL) == "" {
 		publicURL = a.Cfg.PublicBaseURL
 	}
@@ -370,6 +372,7 @@ func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request, _ *admin
 		"rate_limit_login_per_min":     rateLimit,
 		"min_agent_version":            minAgent,
 		"public_base_url":              strings.TrimRight(strings.TrimSpace(publicURL), "/"),
+		"require_login_approval":       requireLogin,
 		"updated_at":                   updated,
 	})
 }
@@ -387,6 +390,7 @@ func (a *App) handlePatchSettings(w http.ResponseWriter, r *http.Request, ac *ad
 		"rate_limit_login_per_min":     "rate_limit_login_per_min",
 		"min_agent_version":            "min_agent_version",
 		"public_base_url":              "public_base_url",
+		"require_login_approval":       "require_login_approval",
 	}
 	for jsonKey, col := range fields {
 		if v, ok := req[jsonKey]; ok {

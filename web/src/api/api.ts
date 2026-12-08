@@ -184,7 +184,7 @@ export const api = {
     },
     update(
       id: string,
-      payload: Partial<Pick<Device, 'name' | 'hostname' | 'status' | 'os_family'>>,
+      payload: Partial<Pick<Device, 'name' | 'hostname' | 'status' | 'os_family' | 'require_approval'>>,
     ): Promise<Device> {
       return apiRequest<Device>(`/devices/${id}`, {
         method: 'PATCH',

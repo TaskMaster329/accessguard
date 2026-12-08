@@ -132,7 +132,7 @@ func (a *App) Decide(ctx context.Context, requestID, decision, actorType, actorI
 	return nil
 }
 
-func (a *App) CreateApproval(ctx context.Context, deviceID uuid.UUID, sessionID, authType, sourceIP, agentVersion, username, domain string) (uuid.UUID, time.Time, error) {
+func (a *App) CreateApproval(ctx context.Context, deviceID uuid.UUID, sessionID, authType, sourceIP, agentVersion, username, domain string) (uuid.UUID, time.Time, string, error) {
 	var ttl int
 	_ = a.DB.QueryRow(ctx, `SELECT approval_ttl_seconds FROM security_settings WHERE id=1`).Scan(&ttl)
 	if ttl <= 0 {
@@ -153,21 +153,49 @@ func (a *App) CreateApproval(ctx context.Context, deviceID uuid.UUID, sessionID,
 	var policyID uuid.UUID
 	_ = a.DB.QueryRow(ctx, `SELECT id FROM approval_policies WHERE name='default'`).Scan(&policyID)
 
-	_, err = a.DB.Exec(ctx, `
-		INSERT INTO approval_requests(id, user_id, device_id, session_id, auth_type, source_ip, agent_version, policy_id, status, username_hint, domain_hint, expires_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,'PENDING',$9,$10,$11)`,
-		id, userID, deviceID, sessionID, authType, sourceIP, agentVersion, policyID, username, domain, exp)
+	require := true
+	_ = a.DB.QueryRow(ctx, `
+		SELECT COALESCE(s.require_login_approval, true) AND COALESCE(d.require_approval, true)
+		FROM devices d CROSS JOIN security_settings s
+		WHERE d.id=$1 AND s.id=1`, deviceID).Scan(&require)
+
+	status := "PENDING"
+	if !require {
+		status = "APPROVED"
+	}
+
+	if status == "PENDING" {
+		_, err = a.DB.Exec(ctx, `
+			INSERT INTO approval_requests(id, user_id, device_id, session_id, auth_type, source_ip, agent_version, policy_id, status, username_hint, domain_hint, expires_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,'PENDING',$9,$10,$11)`,
+			id, userID, deviceID, sessionID, authType, sourceIP, agentVersion, policyID, username, domain, exp)
+	} else {
+		_, err = a.DB.Exec(ctx, `
+			INSERT INTO approval_requests(id, user_id, device_id, session_id, auth_type, source_ip, agent_version, policy_id, status, username_hint, domain_hint, expires_at, decided_at, decided_by, decision_reason)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,'APPROVED',$9,$10,$11,now(),'system','auto:require_approval=false')`,
+			id, userID, deviceID, sessionID, authType, sourceIP, agentVersion, policyID, username, domain, exp)
+	}
 	if err != nil {
-		return uuid.Nil, time.Time{}, err
+		return uuid.Nil, time.Time{}, "", err
 	}
 	a.WaitChannel(id.String())
-	go a.dispatchNotifications(context.Background(), id, userID, username, domain, authType, sourceIP, deviceID)
-	a.Hub.Broadcast("approval", map[string]string{"id": id.String(), "status": "PENDING"})
+	if status == "PENDING" {
+		go a.dispatchNotifications(context.Background(), id, userID, username, domain, authType, sourceIP, deviceID)
+		a.Hub.Broadcast("approval", map[string]string{"id": id.String(), "status": "PENDING"})
+	} else {
+		_, _ = a.DB.Exec(ctx, `
+			INSERT INTO approval_decisions(request_id, decision, actor_type, actor_id, reason)
+			VALUES($1,'APPROVED','system','policy','auto:require_approval=false')
+			ON CONFLICT (request_id) DO NOTHING`, id)
+		metricApprovals.WithLabelValues("APPROVED").Inc()
+		a.NotifyApproval(id.String())
+		a.Hub.Broadcast("approval", map[string]string{"id": id.String(), "status": "APPROVED"})
+	}
 	_, _ = a.DB.Exec(ctx, `
 		INSERT INTO audit_events(actor, action, object, source_ip, result, detail)
-		VALUES($1,'approval.create',$2,$3,'PENDING',$4)`, username, id.String(), sourceIP,
-		mustJSON(map[string]string{"auth_type": authType, "device_id": deviceID.String()}))
-	return id, exp, nil
+		VALUES($1,'approval.create',$2,$3,$4,$5)`, username, id.String(), sourceIP, status,
+		mustJSON(map[string]any{"auth_type": authType, "device_id": deviceID.String(), "require_approval": require}))
+	return id, exp, status, nil
 }
 
 func (a *App) handlePublicDecide(w http.ResponseWriter, r *http.Request) {

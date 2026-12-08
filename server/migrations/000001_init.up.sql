@@ -75,6 +75,7 @@ CREATE TABLE devices (
     last_seen_at        TIMESTAMPTZ,
     group_id            UUID REFERENCES device_groups(id),
     enrollment_approved_at TIMESTAMPTZ,
+    require_approval    BOOLEAN NOT NULL DEFAULT true,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -273,6 +274,7 @@ CREATE TABLE security_settings (
     rate_limit_login_per_min INT NOT NULL DEFAULT 20,
     min_agent_version TEXT NOT NULL DEFAULT '0.1.0',
     public_base_url TEXT NOT NULL DEFAULT '',
+    require_login_approval BOOLEAN NOT NULL DEFAULT true,
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

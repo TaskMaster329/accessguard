@@ -37,6 +37,7 @@ export function SecurityPage() {
         rate_limit_login_per_min: settings.rate_limit_login_per_min,
         min_agent_version: settings.min_agent_version,
         public_base_url: settings.public_base_url,
+        require_login_approval: settings.require_login_approval,
       });
       setSettings(updated);
       setSaved(true);
@@ -53,6 +54,21 @@ export function SecurityPage() {
       {settings ? (
         <div className="card">
           <form onSubmit={(e) => void onSubmit(e)}>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={settings.require_login_approval !== false}
+                onChange={(e) =>
+                  setSettings({ ...settings, require_login_approval: e.target.checked })
+                }
+              />
+              <span>
+                <strong>{t.security.requireLoginApproval}</strong>
+                <div className="muted" style={{ fontSize: '0.78rem' }}>
+                  {t.security.requireLoginApprovalHint}
+                </div>
+              </span>
+            </label>
             <NumberField
               label={t.security.approvalTtl}
               value={settings.approval_ttl_seconds}

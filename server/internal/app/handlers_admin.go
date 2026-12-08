@@ -284,19 +284,84 @@ func (a *App) handleGetDeviceID(w http.ResponseWriter, r *http.Request, id strin
 	var cert, groupID *string
 	var lastSeen, enrollAt *time.Time
 	var created, updated time.Time
+	var requireApproval bool
 	err := a.DB.QueryRow(r.Context(), `
 		SELECT id::text, name, hostname, os_family, status, agent_version, cert_fingerprint,
-		last_seen_at, group_id::text, enrollment_approved_at, created_at, updated_at
+		last_seen_at, group_id::text, enrollment_approved_at, coalesce(require_approval,true), created_at, updated_at
 		FROM devices WHERE id=$1`, id).
-		Scan(&id, &name, &hostname, &osFamily, &status, &agentVer, &cert, &lastSeen, &groupID, &enrollAt, &created, &updated)
+		Scan(&id, &name, &hostname, &osFamily, &status, &agentVer, &cert, &lastSeen, &groupID, &enrollAt, &requireApproval, &created, &updated)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "not found")
 		return
 	}
+
+	online := false
+	if lastSeen != nil && status == "approved" && time.Since(*lastSeen) < 10*time.Minute {
+		online = true
+	}
+
+	var globalRequire bool
+	_ = a.DB.QueryRow(r.Context(), `SELECT coalesce(require_login_approval,true) FROM security_settings WHERE id=1`).Scan(&globalRequire)
+
+	var approvalsTotal, approvalsPending, approvalsApproved24h, approvalsDenied24h int
+	_ = a.DB.QueryRow(r.Context(), `SELECT COUNT(*) FROM approval_requests WHERE device_id=$1`, id).Scan(&approvalsTotal)
+	_ = a.DB.QueryRow(r.Context(), `SELECT COUNT(*) FROM approval_requests WHERE device_id=$1 AND status='PENDING'`, id).Scan(&approvalsPending)
+	_ = a.DB.QueryRow(r.Context(), `SELECT COUNT(*) FROM approval_requests WHERE device_id=$1 AND status='APPROVED' AND decided_at > now() - interval '24 hours'`, id).Scan(&approvalsApproved24h)
+	_ = a.DB.QueryRow(r.Context(), `SELECT COUNT(*) FROM approval_requests WHERE device_id=$1 AND status='DENIED' AND decided_at > now() - interval '24 hours'`, id).Scan(&approvalsDenied24h)
+
+	recent := []map[string]any{}
+	rows, qerr := a.DB.Query(r.Context(), `
+		SELECT id::text, status, auth_type, source_ip, username_hint, domain_hint, created_at, decided_at, expires_at
+		FROM approval_requests WHERE device_id=$1
+		ORDER BY created_at DESC LIMIT 15`, id)
+	if qerr == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var rid, st, auth, ip, user, domain string
+			var createdAt, exp time.Time
+			var decided *time.Time
+			_ = rows.Scan(&rid, &st, &auth, &ip, &user, &domain, &createdAt, &decided, &exp)
+			recent = append(recent, map[string]any{
+				"id": rid, "status": st, "auth_type": auth, "source_ip": ip,
+				"username_hint": user, "domain_hint": domain,
+				"created_at": createdAt, "decided_at": decided, "expires_at": exp,
+			})
+		}
+	}
+
+	users := []map[string]any{}
+	urows, uerr := a.DB.Query(r.Context(), `
+		SELECT u.id::text, u.username, u.domain, u.display_name, u.status, coalesce(u.telegram_chat_id,'')
+		FROM device_user_bindings b JOIN users u ON u.id=b.user_id
+		WHERE b.device_id=$1 ORDER BY u.username`, id)
+	if uerr == nil {
+		defer urows.Close()
+		for urows.Next() {
+			var uid, uname, domain, display, ustatus, tg string
+			_ = urows.Scan(&uid, &uname, &domain, &display, &ustatus, &tg)
+			users = append(users, map[string]any{
+				"id": uid, "username": uname, "domain": domain, "display_name": display,
+				"status": ustatus, "telegram_chat_id": tg,
+			})
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": id, "name": name, "hostname": hostname, "os_family": osFamily, "status": status,
 		"agent_version": agentVer, "cert_fingerprint": cert, "last_seen_at": lastSeen,
 		"group_id": groupID, "enrollment_approved_at": enrollAt, "created_at": created, "updated_at": updated,
+		"require_approval":         requireApproval,
+		"global_require_approval":  globalRequire,
+		"effective_require_approval": globalRequire && requireApproval,
+		"online":                   online,
+		"stats": map[string]any{
+			"approvals_total":         approvalsTotal,
+			"approvals_pending":       approvalsPending,
+			"approvals_approved_24h":  approvalsApproved24h,
+			"approvals_denied_24h":    approvalsDenied24h,
+		},
+		"recent_approvals": recent,
+		"bound_users":      users,
 	})
 }
 
@@ -307,7 +372,10 @@ func (a *App) handlePatchDevice(w http.ResponseWriter, r *http.Request, ac *admi
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	allowed := map[string]string{"name": "name", "hostname": "hostname", "status": "status", "os_family": "os_family"}
+	allowed := map[string]string{
+		"name": "name", "hostname": "hostname", "status": "status", "os_family": "os_family",
+		"require_approval": "require_approval",
+	}
 	sets := []string{}
 	args := []any{}
 	i := 1

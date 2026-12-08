@@ -505,6 +505,27 @@ table.data-table tbody tr:hover {
   font-size: 0.8rem;
 }
 
+.detail-grid {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 0.3rem 0.8rem;
+  margin: 0;
+}
+.detail-grid dd {
+  margin: 0;
+  word-break: break-word;
+}
+.check-row {
+  display: flex;
+  gap: 0.65rem;
+  align-items: flex-start;
+  margin-bottom: 1rem;
+  cursor: pointer;
+}
+.check-row input {
+  margin-top: 0.2rem;
+}
+
 .update-meta {
   display: flex;
   flex-wrap: wrap;

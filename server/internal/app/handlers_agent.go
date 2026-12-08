@@ -194,13 +194,13 @@ func (a *App) handleAgentCreateApproval(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "session_id and auth_type required")
 		return
 	}
-	id, exp, err := a.CreateApproval(r.Context(), dev.ID, req.SessionID, req.AuthType, req.SourceIP, req.AgentVersion, req.Username, req.Domain)
+	id, exp, status, err := a.CreateApproval(r.Context(), dev.ID, req.SessionID, req.AuthType, req.SourceIP, req.AgentVersion, req.Username, req.Domain)
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id": id.String(), "status": "PENDING", "expires_at": exp,
+		"id": id.String(), "status": status, "expires_at": exp,
 	})
 }
 

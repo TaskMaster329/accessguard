@@ -87,6 +87,18 @@ export interface DashboardStats {
   recent_decisions?: DashboardApprovalRow[];
 }
 
+export interface DeviceApprovalRow {
+  id: string;
+  status: string;
+  auth_type: string;
+  source_ip: string;
+  username_hint?: string;
+  domain_hint?: string;
+  created_at: string;
+  decided_at?: string | null;
+  expires_at?: string;
+}
+
 export interface Device {
   id: string;
   name: string;
@@ -100,6 +112,25 @@ export interface Device {
   enrollment_approved_at?: string | null;
   created_at: string;
   updated_at: string;
+  require_approval?: boolean;
+  global_require_approval?: boolean;
+  effective_require_approval?: boolean;
+  online?: boolean;
+  stats?: {
+    approvals_total: number;
+    approvals_pending: number;
+    approvals_approved_24h: number;
+    approvals_denied_24h: number;
+  };
+  recent_approvals?: DeviceApprovalRow[];
+  bound_users?: {
+    id: string;
+    username: string;
+    domain: string;
+    display_name: string;
+    status: string;
+    telegram_chat_id?: string;
+  }[];
 }
 
 export interface EnrollmentTokenResponse {
@@ -235,6 +266,7 @@ export interface SecuritySettings {
   rate_limit_login_per_min: number;
   min_agent_version: string;
   public_base_url: string;
+  require_login_approval: boolean;
   updated_at: string;
 }
 

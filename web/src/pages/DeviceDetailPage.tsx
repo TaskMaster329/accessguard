@@ -15,6 +15,7 @@ export function DeviceDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [token, setToken] = useState<EnrollmentTokenResponse | null>(null);
   const [copied, setCopied] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -68,6 +69,19 @@ export function DeviceDetailPage() {
     }
   }
 
+  async function setRequireApproval(next: boolean) {
+    if (!id) return;
+    setSaving(true);
+    setError(null);
+    try {
+      setDevice(await api.devices.update(id, { require_approval: next }));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t.errors.network);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const installCmd =
     token?.commands?.one_liner ||
     token?.commands?.powershell ||
@@ -96,19 +110,33 @@ export function DeviceDetailPage() {
         <>
           <div className="card">
             <p>
-              <StatusBadge status={device.status} /> <span className="muted mono">{device.id}</span>
+              <StatusBadge status={device.status} />{' '}
+              {device.online ? (
+                <span className="badge badge-active">{t.devices.online}</span>
+              ) : (
+                <span className="badge badge-offline">{t.devices.offline}</span>
+              )}{' '}
+              <span className="muted mono">{device.id}</span>
             </p>
-            <dl style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: '0.3rem 0.8rem', margin: 0 }}>
+            <dl className="detail-grid">
               <dt className="muted">{t.devices.hostname}</dt>
-              <dd style={{ margin: 0 }}>{device.hostname || '—'}</dd>
+              <dd>{device.hostname || '—'}</dd>
               <dt className="muted">{t.devices.os}</dt>
-              <dd style={{ margin: 0 }}>{device.os_family || '—'}</dd>
+              <dd>{device.os_family || '—'}</dd>
               <dt className="muted">{t.devices.agentVersion}</dt>
-              <dd style={{ margin: 0 }}>{device.agent_version || '—'}</dd>
+              <dd>{device.agent_version || '—'}</dd>
               <dt className="muted">{t.devices.lastSeen}</dt>
-              <dd style={{ margin: 0 }}>
-                {device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '—'}
+              <dd>{device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '—'}</dd>
+              <dt className="muted">{t.devices.created}</dt>
+              <dd>{device.created_at ? new Date(device.created_at).toLocaleString() : '—'}</dd>
+              <dt className="muted">{t.devices.enrolled}</dt>
+              <dd>
+                {device.enrollment_approved_at
+                  ? new Date(device.enrollment_approved_at).toLocaleString()
+                  : '—'}
               </dd>
+              <dt className="muted">{t.devices.fingerprint}</dt>
+              <dd className="mono">{device.cert_fingerprint || '—'}</dd>
             </dl>
             {device.status === 'pending' ? (
               <div className="inline-actions" style={{ marginTop: '0.85rem' }}>
@@ -121,6 +149,141 @@ export function DeviceDetailPage() {
               </div>
             ) : null}
           </div>
+
+          <div className="card">
+            <div className="dash-panel-head">
+              <h3 style={{ margin: 0 }}>{t.devices.requireApproval}</h3>
+              <Link to="/security" className="btn btn-sm btn-secondary">
+                {t.devices.openSecurity}
+              </Link>
+            </div>
+            <div className="inline-actions" style={{ marginBottom: '0.55rem' }}>
+              <button
+                type="button"
+                className={`btn ${device.require_approval !== false ? 'btn-primary' : 'btn-secondary'}`}
+                disabled={saving || device.global_require_approval === false}
+                onClick={() => void setRequireApproval(true)}
+              >
+                {t.devices.requireApprovalOn}
+              </button>
+              <button
+                type="button"
+                className={`btn ${device.require_approval === false ? 'btn-primary' : 'btn-secondary'}`}
+                disabled={saving || device.global_require_approval === false}
+                onClick={() => void setRequireApproval(false)}
+              >
+                {t.devices.requireApprovalOff}
+              </button>
+            </div>
+            <p className="muted" style={{ margin: 0 }}>
+              {device.global_require_approval === false
+                ? t.devices.globalOff
+                : device.effective_require_approval
+                  ? t.devices.effectiveOn
+                  : t.devices.effectiveOff}
+            </p>
+          </div>
+
+          {device.stats ? (
+            <div className="card">
+              <h3>{t.devices.stats}</h3>
+              <div className="stat-grid">
+                <div className="stat-card">
+                  <div className="label">total</div>
+                  <div className="value">{device.stats.approvals_total}</div>
+                </div>
+                <div className="stat-card accent-warn">
+                  <div className="label">pending</div>
+                  <div className="value">{device.stats.approvals_pending}</div>
+                </div>
+                <div className="stat-card accent-ok">
+                  <div className="label">ok 24h</div>
+                  <div className="value">{device.stats.approvals_approved_24h}</div>
+                </div>
+                <div className="stat-card accent-bad">
+                  <div className="label">deny 24h</div>
+                  <div className="value">{device.stats.approvals_denied_24h}</div>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="card">
+            <h3>{t.devices.recentApprovals}</h3>
+            {(device.recent_approvals || []).length === 0 ? (
+              <p className="muted">—</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>status</th>
+                      <th>user</th>
+                      <th>type</th>
+                      <th>ip</th>
+                      <th>time</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(device.recent_approvals || []).map((r) => (
+                      <tr key={r.id}>
+                        <td>
+                          <StatusBadge status={r.status} />
+                        </td>
+                        <td>
+                          {r.username_hint || '—'}
+                          {r.domain_hint ? <span className="muted"> @{r.domain_hint}</span> : null}
+                        </td>
+                        <td className="mono">{r.auth_type}</td>
+                        <td className="mono">{r.source_ip || '—'}</td>
+                        <td className="mono">
+                          {r.decided_at
+                            ? new Date(r.decided_at).toLocaleString()
+                            : new Date(r.created_at).toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="card">
+            <h3>{t.devices.boundUsers}</h3>
+            {(device.bound_users || []).length === 0 ? (
+              <p className="muted">—</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>login</th>
+                      <th>name</th>
+                      <th>telegram</th>
+                      <th>status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(device.bound_users || []).map((u) => (
+                      <tr key={u.id}>
+                        <td>
+                          {u.username}
+                          {u.domain ? <span className="muted"> @{u.domain}</span> : null}
+                        </td>
+                        <td>{u.display_name || '—'}</td>
+                        <td className="mono">{u.telegram_chat_id || '—'}</td>
+                        <td>
+                          <StatusBadge status={u.status} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
           <div className="card">
             <h3>{t.devices.enrollment}</h3>
             <div className="inline-actions">
