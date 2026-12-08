@@ -11,6 +11,15 @@ interface MiniChartProps {
   colors?: string[];
 }
 
+function ChartCard({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="card">
+      <h3 style={{ fontSize: '0.95rem', marginBottom: '0.5rem' }}>{title}</h3>
+      {children}
+    </div>
+  );
+}
+
 export function MiniChart({
   title,
   data,
@@ -19,7 +28,7 @@ export function MiniChart({
   const max = Math.max(1, ...data.map((d) => d.value));
 
   return (
-    <motionChartCard title={title}>
+    <ChartCard title={title}>
       <svg
         viewBox={`0 0 ${Math.max(data.length * 36, 120)} 120`}
         width="100%"
@@ -55,7 +64,7 @@ export function MiniChart({
           );
         })}
       </svg>
-    </motionChartCard>
+    </ChartCard>
   );
 }
 
@@ -75,7 +84,7 @@ export function ApprovalsHourlyChart({
   const max = Math.max(1, ...data.flatMap((d) => [d.approved, d.denied]));
 
   return (
-    <motionChartCard title={title}>
+    <ChartCard title={title}>
       <svg
         viewBox={`0 0 ${Math.max(data.length * 40, 160)} 130`}
         width="100%"
@@ -114,15 +123,6 @@ export function ApprovalsHourlyChart({
           );
         })}
       </svg>
-    </motionChartCard>
-  );
-}
-
-function motionChartCard({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="card">
-      <h3 style={{ fontSize: '0.95rem', marginBottom: '0.5rem' }}>{title}</h3>
-      {children}
-    </div>
+    </ChartCard>
   );
 }
