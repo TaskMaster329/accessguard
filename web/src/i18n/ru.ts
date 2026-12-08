@@ -167,5 +167,9 @@ const ru = {
   },
 } as const;
 
-export type Dictionary = typeof ru;
+type DeepStringify<T> = {
+  [K in keyof T]: T[K] extends string ? string : DeepStringify<T[K]>;
+};
+
+export type Dictionary = DeepStringify<typeof ru>;
 export default ru;
