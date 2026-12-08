@@ -1,0 +1,15 @@
+**/.git
+**/bin
+**/dist
+**/node_modules
+**/data
+**/backups
+**/*.exe
+**/__pycache__
+agent
+integrations
+packages
+docs
+scripts
+packaging
+server

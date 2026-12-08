@@ -50,8 +50,8 @@ services:
 
   web:
     build:
-      context: ../web
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: deploy/Dockerfile.web
     image: ${FRONTEND_IMAGE:-accessguard-web}:${APP_VERSION:-0.1.0}
     restart: unless-stopped
     depends_on: [api]
