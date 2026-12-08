@@ -41,41 +41,23 @@ export function DashboardPage() {
       />
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
       {loading && !stats ? <p className="muted">{t.common.loading}</p> : null}
-
       {stats ? (
-        <>
-          <div className="action-grid">
-            <div className="card action-card">
-              <h3>{t.dashboard.needsAttention}</h3>
-              <p>
-                <Link to="/approvals">{t.dashboard.pendingApprovals}</Link>: <strong>{stats.approvals_pending}</strong>
-              </p>
-              <p>
-                <Link to="/devices?status=pending">{t.dashboard.pendingDevices}</Link>:{' '}
-                <strong>{stats.devices_pending}</strong>
-              </p>
-              <p>
-                {t.dashboard.offlineDevices}: <strong>{stats.devices_offline}</strong>
-              </p>
-            </div>
-            <div className="card action-card">
-              <h3>{t.dashboard.nextSteps}</h3>
-              <p>1. {t.dashboard.stepProviders}</p>
-              <p>2. {t.dashboard.stepUsers}</p>
-              <p>3. {t.dashboard.stepDevices}</p>
-              <p>4. {t.dashboard.stepAgent}</p>
-            </div>
-          </div>
-
-          <div className="stat-grid">
-            <Stat label={t.dashboard.devices} value={stats.devices_total} />
-            <Stat label={t.dashboard.users} value={stats.users_total} />
-            <Stat label={t.dashboard.pendingApprovals} value={stats.approvals_pending} accent="warn" />
-            <Stat label={t.dashboard.approved24h} value={stats.approvals_approved_24h} accent="ok" />
-            <Stat label={t.dashboard.denied24h} value={stats.approvals_denied_24h} accent="bad" />
-            <Stat label={t.dashboard.audit24h} value={stats.audit_events_24h} />
-          </div>
-        </>
+        <div className="stat-grid">
+          <Stat label={t.dashboard.devices} value={stats.devices_total} />
+          <Stat label={t.dashboard.users} value={stats.users_total} />
+          <Link to="/approvals" className="stat-card accent-warn" style={{ textDecoration: 'none', color: 'inherit' }}>
+            <div className="label">{t.dashboard.pendingApprovals}</div>
+            <div className="value">{stats.approvals_pending}</div>
+          </Link>
+          <Link to="/devices?status=pending" className="stat-card accent-warn" style={{ textDecoration: 'none', color: 'inherit' }}>
+            <div className="label">{t.dashboard.pendingDevices}</div>
+            <div className="value">{stats.devices_pending}</div>
+          </Link>
+          <Stat label={t.dashboard.offlineDevices} value={stats.devices_offline} />
+          <Stat label={t.dashboard.approved24h} value={stats.approvals_approved_24h} accent="ok" />
+          <Stat label={t.dashboard.denied24h} value={stats.approvals_denied_24h} accent="bad" />
+          <Stat label={t.dashboard.audit24h} value={stats.audit_events_24h} />
+        </div>
       ) : null}
     </div>
   );

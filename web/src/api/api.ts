@@ -18,6 +18,7 @@ import type {
   ProviderUpdatePayload,
   Role,
   SecuritySettings,
+  TelegramChatHit,
   TestConnectionResult,
   User,
 } from './types';
@@ -288,6 +289,11 @@ export const api = {
       return apiRequest<TestConnectionResult>(
         `/notification-providers/${id}/test`,
         { method: 'POST', body: '{}' },
+      );
+    },
+    telegramChats(id: string): Promise<Paginated<TelegramChatHit>> {
+      return apiRequest<Paginated<TelegramChatHit>>(
+        `/notification-providers/${id}/telegram/chats`,
       );
     },
   },

@@ -59,6 +59,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/admin/notification-providers", a.adminHandler("providers.write", a.handleCreateProvider))
 	mux.HandleFunc("PATCH /api/v1/admin/notification-providers/{id}", a.adminHandler("providers.write", a.handlePatchProvider))
 	mux.HandleFunc("POST /api/v1/admin/notification-providers/{id}/test", a.adminHandler("providers.write", a.handleTestProvider))
+	mux.HandleFunc("GET /api/v1/admin/notification-providers/{id}/telegram/chats", a.adminHandler("providers.write", a.handleTelegramChats))
 
 	mux.HandleFunc("GET /api/v1/admin/roles", a.adminHandlerMulti([]string{"roles.write", "dashboard.read"}, a.handleListRoles))
 	mux.HandleFunc("POST /api/v1/admin/roles", a.adminHandler("roles.write", a.handleCreateRole))

@@ -115,13 +115,6 @@ export function UsersPage() {
       />
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
 
-      <div className="card" style={{ marginBottom: '0.75rem' }}>
-        <h3>{t.users.telegramWhere}</h3>
-        <p className="muted" style={{ margin: 0 }}>
-          {t.users.telegramArchitecture}
-        </p>
-      </div>
-
       {showCreate ? (
         <div className="card">
           <h3>{editId ? t.users.edit : t.users.create}</h3>
@@ -134,7 +127,7 @@ export function UsersPage() {
                 </div>
                 <div className="field">
                   <label>{t.users.domain}</label>
-                  <input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="CORP or empty" />
+                  <input value={domain} onChange={(e) => setDomain(e.target.value)} />
                 </div>
               </>
             ) : null}
@@ -148,14 +141,7 @@ export function UsersPage() {
             </div>
             <div className="field">
               <label>{t.users.telegramChatId}</label>
-              <input
-                value={telegramChatId}
-                onChange={(e) => setTelegramChatId(e.target.value)}
-                placeholder="123456789"
-              />
-              <span className="muted" style={{ fontSize: '0.78rem' }}>
-                {t.users.telegramChatIdHint}
-              </span>
+              <input value={telegramChatId} onChange={(e) => setTelegramChatId(e.target.value)} />
             </div>
             <div className="inline-actions">
               <button type="button" className="btn btn-secondary" onClick={resetForm}>

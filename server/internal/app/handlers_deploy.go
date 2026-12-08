@@ -96,13 +96,9 @@ func (a *App) handleDeployDevice(w http.ResponseWriter, r *http.Request, ac *adm
 			"token":      token,
 			"expires_at": exp,
 		},
-		"method":   req.Method,
-		"commands": cmds,
-		"next_steps": []string{
-			"Run the install command on the target host",
-			"Return here and Approve the device when status is pending after enroll",
-			"Verify a new login triggers an approval request",
-		},
+		"method":     req.Method,
+		"commands":   cmds,
+		"next_steps": []string{},
 	})
 }
 

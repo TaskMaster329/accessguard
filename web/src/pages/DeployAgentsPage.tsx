@@ -20,7 +20,7 @@ export function DeployAgentsPage() {
   const [result, setResult] = useState<DeployResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const loadInfo = useCallback(async () => {
     try {
@@ -54,12 +54,6 @@ export function DeployAgentsPage() {
     }
   }
 
-  async function copy(text: string, key: string) {
-    await navigator.clipboard.writeText(text);
-    setCopied(key);
-    setTimeout(() => setCopied(null), 2000);
-  }
-
   const primaryCmd =
     result == null
       ? ''
@@ -79,93 +73,50 @@ export function DeployAgentsPage() {
       />
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
 
-      <div className="card" style={{ marginBottom: '0.75rem' }}>
-        <p className="muted" style={{ margin: 0 }}>
-          {t.deploy.intro}
-        </p>
-        {info ? (
-          <p className="muted" style={{ margin: '0.5rem 0 0' }}>
-            {t.deploy.serverUrl}: <span className="mono">{info.public_base_url}</span>
-          </p>
-        ) : null}
-      </div>
-
       <div className="card">
-        <div className="toolbar">
-          <span className="muted">{t.deploy.step} {step}/3</span>
-        </div>
-
         {step === 1 ? (
           <>
-            <h3>{t.deploy.chooseOs}</h3>
-            <div className="inline-actions" style={{ marginBottom: '1rem' }}>
-              <button
-                type="button"
-                className={`btn ${os === 'linux' ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setOs('linux')}
-              >
-                Linux
-              </button>
-              <button
-                type="button"
-                className={`btn ${os === 'windows' ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setOs('windows')}
-              >
-                Windows
-              </button>
+            <div className="field">
+              <label>{t.deploy.chooseOs}</label>
+              <div className="inline-actions">
+                <button type="button" className={`btn ${os === 'linux' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setOs('linux')}>
+                  Linux
+                </button>
+                <button type="button" className={`btn ${os === 'windows' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setOs('windows')}>
+                  Windows
+                </button>
+              </div>
             </div>
-            <h3>{t.deploy.chooseMethod}</h3>
-            <div className="action-grid">
-              <button
-                type="button"
-                className={`card action-card ${method === 'server' ? 'selected' : ''}`}
-                style={{
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  borderColor: method === 'server' ? 'var(--primary)' : undefined,
-                }}
-                onClick={() => setMethod('server')}
-              >
-                <strong>{t.deploy.methodServer}</strong>
-                <p>{t.deploy.methodServerHint}</p>
-              </button>
-              <button
-                type="button"
-                className={`card action-card ${method === 'manual' ? 'selected' : ''}`}
-                style={{
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  borderColor: method === 'manual' ? 'var(--primary)' : undefined,
-                }}
-                onClick={() => setMethod('manual')}
-              >
-                <strong>{t.deploy.methodManual}</strong>
-                <p>{t.deploy.methodManualHint}</p>
-              </button>
+            <div className="field">
+              <label>{t.deploy.chooseMethod}</label>
+              <div className="inline-actions">
+                <button type="button" className={`btn ${method === 'server' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setMethod('server')}>
+                  {t.deploy.methodServer}
+                </button>
+                <button type="button" className={`btn ${method === 'manual' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setMethod('manual')}>
+                  {t.deploy.methodManual}
+                </button>
+              </div>
             </div>
-            <div style={{ marginTop: '1rem' }}>
-              <button type="button" className="btn btn-primary" onClick={() => setStep(2)}>
-                {t.deploy.next}
-              </button>
-            </div>
+            {info && method === 'server' ? (
+              <p className="muted mono" style={{ marginTop: 0 }}>{info.public_base_url}</p>
+            ) : null}
+            <button type="button" className="btn btn-primary" onClick={() => setStep(2)}>
+              {t.deploy.next}
+            </button>
           </>
         ) : null}
 
         {step === 2 ? (
           <form onSubmit={(e) => void onDeploy(e)}>
-            <h3>{t.deploy.deviceInfo}</h3>
             <div className="field">
               <label>{t.devices.name}</label>
-              <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="workstation-01" />
+              <input required value={name} onChange={(e) => setName(e.target.value)} />
             </div>
             <div className="field">
               <label>{t.devices.hostname}</label>
-              <input value={hostname} onChange={(e) => setHostname(e.target.value)} placeholder="ws01.corp.local" />
+              <input value={hostname} onChange={(e) => setHostname(e.target.value)} />
             </div>
-            <p className="muted">
-              OS: <strong>{os}</strong> · {t.deploy.method}:{' '}
-              <strong>{method === 'server' ? t.deploy.methodServer : t.deploy.methodManual}</strong>
-            </p>
             <div className="inline-actions">
               <button type="button" className="btn btn-secondary" onClick={() => setStep(1)}>
                 {t.common.back}
@@ -179,39 +130,25 @@ export function DeployAgentsPage() {
 
         {step === 3 && result ? (
           <>
-            <h3>{t.deploy.runOnHost}</h3>
-            <p className="muted">{t.deploy.runHint}</p>
             <div className="token-box">{primaryCmd}</div>
             <div className="inline-actions" style={{ marginTop: '0.5rem' }}>
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => void copy(primaryCmd, 'cmd')}
+                onClick={() => {
+                  void navigator.clipboard.writeText(primaryCmd);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1500);
+                }}
               >
-                {copied === 'cmd' ? t.common.copied : t.common.copy}
+                {copied ? t.common.copied : t.common.copy}
               </button>
               <Link className="btn btn-secondary btn-sm" to={`/devices/${result.device.id}`}>
                 {t.deploy.openDevice}
               </Link>
-            </div>
-
-            <h3 style={{ marginTop: '1rem' }}>{t.deploy.token}</h3>
-            <div className="token-box">{result.enrollment.token}</div>
-            <p className="muted">
-              {t.devices.tokenExpires}: {new Date(result.enrollment.expires_at).toLocaleString()}
-            </p>
-
-            <h3 style={{ marginTop: '1rem' }}>{t.deploy.afterInstall}</h3>
-            <ol style={{ margin: 0, paddingLeft: '1.2rem' }}>
-              {result.next_steps.map((s) => (
-                <li key={s}>{s}</li>
-              ))}
-            </ol>
-
-            <div className="inline-actions" style={{ marginTop: '1rem' }}>
               <button
                 type="button"
-                className="btn btn-secondary"
+                className="btn btn-secondary btn-sm"
                 onClick={() => {
                   setResult(null);
                   setName('');

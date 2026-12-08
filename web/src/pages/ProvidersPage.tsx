@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../api/api';
-import type { NotificationProvider, ProviderKind } from '../api/types';
+import type { NotificationProvider, ProviderKind, TelegramChatHit } from '../api/types';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { PageHeader } from '../components/PageHeader';
 import { useI18n } from '../i18n/I18nContext';
@@ -12,6 +12,7 @@ export function ProvidersPage() {
   const [success, setSuccess] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | 'new' | null>(null);
+  const [chats, setChats] = useState<TelegramChatHit[] | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -36,6 +37,20 @@ export function ProvidersPage() {
       const res = await api.providers.test(id);
       setSuccess(res.message || (res.ok ? t.common.success : t.common.error));
       await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t.errors.network);
+    }
+  }
+
+  async function discoverChats(id: string) {
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await api.providers.telegramChats(id);
+      setChats(res.items);
+      if (res.items.length === 0) {
+        setSuccess(t.providers.noChats);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t.errors.network);
     }
@@ -68,8 +83,34 @@ export function ProvidersPage() {
           }}
         />
       ) : null}
+      {chats && chats.length > 0 ? (
+        <div className="card">
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>chat_id</th>
+                  <th>username</th>
+                  <th>name</th>
+                  <th>text</th>
+                </tr>
+              </thead>
+              <tbody>
+                {chats.map((c) => (
+                  <tr key={c.chat_id}>
+                    <td className="mono">{c.chat_id}</td>
+                    <td className="mono">{c.username ? `@${c.username}` : '—'}</td>
+                    <td>{[c.first_name, c.last_name].filter(Boolean).join(' ') || '—'}</td>
+                    <td className="mono">{c.text || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
       <div className="card">
-        {loading ? <p>{t.common.loading}</p> : null}
+        {loading ? <p className="muted">{t.common.loading}</p> : null}
         <div className="table-wrap">
           <table className="data-table">
             <thead>
@@ -110,6 +151,15 @@ export function ProvidersPage() {
                       >
                         {t.providers.testConnection}
                       </button>
+                      {p.kind === 'telegram' ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary"
+                          onClick={() => void discoverChats(p.id)}
+                        >
+                          {t.providers.discoverChats}
+                        </button>
+                      ) : null}
                     </div>
                   </td>
                 </tr>

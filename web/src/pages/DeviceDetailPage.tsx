@@ -67,7 +67,7 @@ export function DeviceDetailPage() {
   return (
     <div className="page">
       <PageHeader
-        title={t.devices.detail}
+        title={device?.name || t.devices.detail}
         actions={
           <Link to="/devices" className="btn btn-secondary">
             {t.common.back}
@@ -78,7 +78,6 @@ export function DeviceDetailPage() {
       {device ? (
         <>
           <div className="card">
-            <h2 style={{ fontSize: '1.1rem' }}>{device.name}</h2>
             <p>
               <StatusBadge status={device.status} /> <span className="muted mono">{device.id}</span>
             </p>
@@ -107,10 +106,6 @@ export function DeviceDetailPage() {
           </div>
           <div className="card">
             <h3>{t.devices.enrollment}</h3>
-            <p className="muted">{t.devices.tokenOnce}</p>
-            <p className="muted">
-              Полный мастер: <Link to="/deploy">{t.deploy.title}</Link>
-            </p>
             <div className="inline-actions">
               <button type="button" className="btn btn-primary" onClick={() => void issueToken('server')}>
                 {t.deploy.methodServer}
@@ -131,17 +126,15 @@ export function DeviceDetailPage() {
                       onClick={() => {
                         void navigator.clipboard.writeText(installCmd);
                         setCopied(true);
-                        setTimeout(() => setCopied(false), 2000);
+                        setTimeout(() => setCopied(false), 1500);
                       }}
                     >
                       {copied ? t.common.copied : t.common.copy}
                     </button>
                   </>
-                ) : null}
-                <p className="muted" style={{ marginTop: '0.75rem' }}>
-                  {t.deploy.token}
-                </p>
-                <div className="token-box">{token.token}</div>
+                ) : (
+                  <div className="token-box">{token.token}</div>
+                )}
                 <p className="muted">
                   {t.devices.tokenExpires}: {new Date(token.expires_at).toLocaleString()}
                 </p>
@@ -150,7 +143,7 @@ export function DeviceDetailPage() {
           </div>
         </>
       ) : (
-        <p>{t.common.loading}</p>
+        <p className="muted">{t.common.loading}</p>
       )}
     </div>
   );

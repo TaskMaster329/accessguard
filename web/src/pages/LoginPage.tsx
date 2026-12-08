@@ -40,10 +40,7 @@ export function LoginPage() {
       <div className="card login-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
           <div>
-            <h1>{t.login.title}</h1>
-            <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: '0.9rem' }}>
-              {t.app.tagline}
-            </p>
+            <h1>{t.app.name}</h1>
           </div>
           <div className="lang-toggle" style={{ height: 'fit-content' }}>
             <button
@@ -92,9 +89,6 @@ export function LoginPage() {
             {submitting ? t.common.loading : t.login.submit}
           </button>
         </form>
-        <p className="muted" style={{ marginTop: '1rem', fontSize: '0.8rem' }}>
-          {t.login.hint}
-        </p>
       </div>
     </div>
   );

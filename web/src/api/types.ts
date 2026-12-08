@@ -150,6 +150,15 @@ export interface TestConnectionResult {
   message: string;
 }
 
+export interface TelegramChatHit {
+  chat_id: string;
+  username?: string;
+  first_name?: string;
+  last_name?: string;
+  text?: string;
+  date?: number;
+}
+
 export interface Role {
   id: string;
   name: string;

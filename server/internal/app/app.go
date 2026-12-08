@@ -14,14 +14,15 @@ import (
 )
 
 type App struct {
-	Cfg        config.Config
-	DB         *pgxpool.Pool
-	Log        *slog.Logger
-	MasterKey  []byte
-	Hub        *SSEHub
-	loginMu    sync.Mutex
-	loginHits  map[string][]time.Time
-	approvalCh sync.Map // requestID -> chan struct{}
+	Cfg            config.Config
+	DB             *pgxpool.Pool
+	Log            *slog.Logger
+	MasterKey      []byte
+	Hub            *SSEHub
+	loginMu        sync.Mutex
+	loginHits      map[string][]time.Time
+	approvalCh     sync.Map // requestID -> chan struct{}
+	telegramOffset sync.Map // providerID -> int64 update offset
 }
 
 func New(cfg config.Config, db *pgxpool.Pool, log *slog.Logger, masterKey []byte) *App {
@@ -74,6 +75,19 @@ func (a *App) StartWorkers(ctx context.Context) {
 			case <-t.C:
 				a.expireApprovals(ctx)
 				a.refreshPendingGauge(ctx)
+			}
+		}
+	}()
+	go func() {
+		t := time.NewTicker(20 * time.Second)
+		defer t.Stop()
+		a.pollTelegramProviders(ctx)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				a.pollTelegramProviders(ctx)
 			}
 		}
 	}()

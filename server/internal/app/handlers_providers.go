@@ -178,10 +178,9 @@ func (a *App) handleTestProvider(w http.ResponseWriter, r *http.Request, ac *adm
 	var st string
 	switch kind {
 	case "telegram":
-		st = sendTelegram(cfg, "0", "AccessGuard test notification")
+		st = sendTelegram(cfg, "0", "AccessGuard test notification", a.Log)
 		if st == "DeliveryFailed" {
-			// chat 0 often fails but proves API reachable vs unavailable
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Telegram API reachable (delivery to chat may need valid chat_id)"})
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Telegram API reachable"})
 			_, _ = a.DB.Exec(r.Context(), `UPDATE notification_providers SET last_health='ok', last_checked_at=now() WHERE id=$1`, id)
 			return
 		}
@@ -197,6 +196,42 @@ func (a *App) handleTestProvider(w http.ResponseWriter, r *http.Request, ac *adm
 		INSERT INTO audit_events(actor, action, object, source_ip, result)
 		VALUES($1,'provider.test',$2,$3,$4)`, ac.Email, id, clientIP(r), st)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": ok, "message": st})
+}
+
+func (a *App) handleTelegramChats(w http.ResponseWriter, r *http.Request, ac *adminCtx) {
+	id := r.PathValue("id")
+	var kind string
+	var enc []byte
+	err := a.DB.QueryRow(r.Context(), `SELECT kind, config_enc FROM notification_providers WHERE id=$1`, id).Scan(&kind, &enc)
+	if err != nil || kind != "telegram" {
+		writeErr(w, http.StatusNotFound, "telegram provider not found")
+		return
+	}
+	plain, err := crypto.Decrypt(a.MasterKey, enc)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "decrypt")
+		return
+	}
+	var cfg map[string]any
+	_ = json.Unmarshal(plain, &cfg)
+	token, _ := cfg["bot_token"].(string)
+	if token == "" {
+		writeErr(w, http.StatusBadRequest, "bot_token missing")
+		return
+	}
+	var offset int64
+	if v, ok := a.telegramOffset.Load(id); ok {
+		offset = v.(int64)
+	}
+	chats, next := a.processTelegramUpdates(id, token, offset, true)
+	if next > offset {
+		a.telegramOffset.Store(id, next)
+	}
+	_, _ = a.DB.Exec(r.Context(), `
+		INSERT INTO audit_events(actor, action, object, source_ip, result, detail)
+		VALUES($1,'provider.telegram.chats',$2,$3,'ok',$4)`,
+		ac.Email, id, clientIP(r), mustJSON(map[string]any{"count": len(chats)}))
+	writeJSON(w, http.StatusOK, map[string]any{"items": chats, "total": len(chats)})
 }
 
 func (a *App) handleListRoles(w http.ResponseWriter, r *http.Request, _ *adminCtx) {

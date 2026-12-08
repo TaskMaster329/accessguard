@@ -51,7 +51,6 @@ export function Layout() {
       <aside className="sidebar">
         <div className="sidebar-brand">
           <strong>{t.app.name}</strong>
-          <span>{t.app.console}</span>
         </div>
         <nav>
           {sections.map((section) => (

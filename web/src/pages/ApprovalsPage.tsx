@@ -66,15 +66,10 @@ export function ApprovalsPage() {
           </>
         }
       />
-      <p style={{ color: 'var(--color-text-muted)', fontSize: '0.85rem', marginTop: '-0.5rem' }}>
-        {t.approvals.sseHint}
-      </p>
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
       <div className="card">
-        {loading && items.length === 0 ? <p>{t.common.loading}</p> : null}
-        {!loading && items.length === 0 ? (
-          <p style={{ color: 'var(--color-text-muted)' }}>{t.approvals.empty}</p>
-        ) : null}
+        {loading && items.length === 0 ? <p className="muted">{t.common.loading}</p> : null}
+        {!loading && items.length === 0 ? <p className="muted">{t.approvals.empty}</p> : null}
         <div className="table-wrap">
           <table className="data-table">
             <thead>

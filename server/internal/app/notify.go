@@ -1,14 +1,10 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
-	"net/http"
 	"net/smtp"
-	"time"
 
 	"github.com/accessguard/accessguard/server/internal/crypto"
 	"github.com/google/uuid"
@@ -69,7 +65,7 @@ func (a *App) dispatchNotifications(ctx context.Context, requestID uuid.UUID, us
 		_ = json.Unmarshal(plain, &cfg)
 		switch c.kind {
 		case "telegram":
-			return sendTelegram(cfg, c.address, msg)
+			return sendTelegram(cfg, c.address, msg, a.Log)
 		case "smtp":
 			return sendSMTP(cfg, c.address, msg)
 		default:
@@ -126,30 +122,6 @@ func (a *App) createActionToken(ctx context.Context, requestID uuid.UUID, decisi
 		VALUES($1,$2,$3, now() + make_interval(secs => $4))`,
 		requestID, crypto.SHA256Hex(tok), decision, ttl)
 	return tok, err
-}
-
-func sendTelegram(cfg map[string]any, chatID, text string) string {
-	token, _ := cfg["bot_token"].(string)
-	if token == "" {
-		return "ProviderUnavailable"
-	}
-	body, _ := json.Marshal(map[string]any{"chat_id": chatID, "text": text})
-	client := &http.Client{Timeout: 8 * time.Second}
-	resp, err := client.Post("https://api.telegram.org/bot"+token+"/sendMessage", "application/json", bytes.NewReader(body))
-	if err != nil {
-		if ne, ok := err.(net.Error); ok && ne.Timeout() {
-			return "ProviderUnavailable"
-		}
-		return "ProviderUnavailable"
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 500 {
-		return "ProviderUnavailable"
-	}
-	if resp.StatusCode >= 400 {
-		return "DeliveryFailed"
-	}
-	return "Delivered"
 }
 
 func sendSMTP(cfg map[string]any, to, text string) string {
