@@ -11,6 +11,13 @@ if [ ! -f "$CONFIG" ] && [ -f "$EXAMPLE" ]; then
   chmod 0600 "$CONFIG"
 fi
 
+# Prefer packaged unit over leftover /etc/systemd override pointing at /usr/local/bin
+if [ -f /etc/systemd/system/accessguard-agent.service ]; then
+  if grep -q '/usr/local/bin/accessguard-agent' /etc/systemd/system/accessguard-agent.service 2>/dev/null; then
+    rm -f /etc/systemd/system/accessguard-agent.service
+  fi
+fi
+
 if command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload || true
   systemctl enable accessguard-agent.service >/dev/null 2>&1 || true

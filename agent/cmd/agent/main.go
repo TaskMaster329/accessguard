@@ -17,6 +17,10 @@ import (
 	"github.com/google/uuid"
 )
 
+// Version is the running binary version (override with -ldflags "-X main.Version=...").
+// Heartbeat always reports this — stale agent.json must not pin an old UI version.
+var Version = "0.1.19"
+
 func main() {
 	cfgPath := flag.String("config", defaultConfigPath(), "path to agent.json")
 	enrollOnly := flag.Bool("enroll", false, "enroll once using enrollment_token and exit")
@@ -25,15 +29,23 @@ func main() {
 	testDomain := flag.String("domain", "", "domain for -test-login")
 	testAuth := flag.String("auth-type", defaultAuthType(), "auth_type for -test-login")
 	testIP := flag.String("source-ip", "127.0.0.1", "source_ip for -test-login")
+	showVersion := flag.Bool("version", false, "print agent version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(Version)
+		return
+	}
 
 	cfg, err := agentcore.LoadConfig(*cfgPath)
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
 	cfg.ConfigPath = *cfgPath
-	if cfg.AgentVersion == "" {
-		cfg.AgentVersion = "0.1.18"
+	// Always use binary version for heartbeats / UI (ignore stale config value).
+	if cfg.AgentVersion != Version {
+		cfg.AgentVersion = Version
+		_ = agentcore.SaveConfig(*cfgPath, cfg)
 	}
 	if cfg.OSFamily == "" {
 		if runtime.GOOS == "windows" {

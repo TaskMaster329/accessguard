@@ -29,7 +29,8 @@ echo "==> Build agent binary"
 mkdir -p "$STAGE/usr/bin"
 (
   cd "$ROOT/agent"
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" \
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+    -ldflags "-s -w -X main.Version=${VERSION}" \
     -o "$STAGE/usr/bin/accessguard-agent" ./cmd/agent
 )
 chmod 0755 "$STAGE/usr/bin/accessguard-agent"

@@ -113,7 +113,7 @@ def main() -> int:
                 "build",
                 "-trimpath",
                 "-ldflags",
-                "-s -w",
+                f"-s -w -X main.Version={version}",
                 "-o",
                 str(agent_bin),
                 "./cmd/agent",
