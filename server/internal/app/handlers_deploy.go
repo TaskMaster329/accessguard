@@ -27,15 +27,38 @@ func (a *App) handleDeployInfo(w http.ResponseWriter, r *http.Request, _ *adminC
 		repo = "TaskMaster329/accessguard"
 	}
 	rawBase := "https://raw.githubusercontent.com/" + repo + "/main"
+	ver, debURL := a.latestLinuxAgentDeb(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"public_base_url":     a.publicBaseURL(r.Context()),
 		"insecure_tls_hint":   a.Cfg.InsecureTLSHint,
 		"github_repo":         repo,
 		"linux_install_url":   rawBase + "/scripts/install-agent-linux.sh",
+		"linux_deb_url":       debURL,
+		"linux_agent_version": ver,
 		"windows_install_url": rawBase + "/scripts/install-agent-windows.ps1",
 		"docs_linux":          "https://github.com/" + repo + "/blob/main/docs/linux-agent.md",
 		"docs_rollout":        "https://github.com/" + repo + "/blob/main/docs/rollout.md",
 	})
+}
+
+func (a *App) latestLinuxAgentDeb(ctx context.Context) (version, debURL string) {
+	repo := a.githubRepo()
+	var ver string
+	_ = a.DB.QueryRow(ctx, `
+		SELECT version FROM agent_releases
+		WHERE os_family='linux' AND channel='stable'
+		ORDER BY created_at DESC LIMIT 1`).Scan(&ver)
+	if ver == "" {
+		ver = strings.TrimSpace(a.Cfg.AppVersion)
+	}
+	if ver == "" || ver == "0.1.0" {
+		ver = "0.1.19"
+	}
+	debURL = fmt.Sprintf(
+		"https://github.com/%s/releases/download/v%s/accessguard-agent_%s_amd64.deb",
+		repo, ver, ver,
+	)
+	return ver, debURL
 }
 
 // POST /devices/deploy
@@ -114,38 +137,43 @@ func (a *App) handleDeployDevice(w http.ResponseWriter, r *http.Request, ac *adm
 }
 
 func (a *App) buildInstallCommands(ctx context.Context, osFamily, method, token string) map[string]string {
-	repo := a.Cfg.GitHubRepo
-	if repo == "" {
-		repo = "TaskMaster329/accessguard"
-	}
+	repo := a.githubRepo()
 	raw := "https://raw.githubusercontent.com/" + repo + "/main"
 	server := a.publicBaseURL(ctx)
 	insecure := "0"
 	if a.Cfg.InsecureTLSHint {
 		insecure = "1"
 	}
+	agentVer, debURL := a.latestLinuxAgentDeb(ctx)
 
 	out := map[string]string{}
 	switch osFamily {
 	case "linux":
+		// Install via .deb from GitHub Releases (no local go build).
 		if method == "server" {
 			out["one_liner"] = fmt.Sprintf(
-				"curl -fsSL %s/scripts/install-agent-linux.sh | sudo AG_SERVER_URL='%s' AG_ENROLLMENT_TOKEN='%s' AG_INSECURE_TLS='%s' bash",
-				raw, server, token, insecure,
+				"curl -fsSL '%s' -o /tmp/accessguard-agent.deb && sudo AG_DEB_FILE=/tmp/accessguard-agent.deb AG_VERSION='%s' AG_SERVER_URL='%s' AG_ENROLLMENT_TOKEN='%s' AG_INSECURE_TLS='%s' bash <(curl -fsSL %s/scripts/install-agent-linux.sh)",
+				debURL, agentVer, server, token, insecure, raw,
 			)
 			out["download_then_run"] = fmt.Sprintf(
-				"curl -fsSL %s/scripts/install-agent-linux.sh -o /tmp/ag-agent.sh && chmod +x /tmp/ag-agent.sh && sudo AG_SERVER_URL='%s' AG_ENROLLMENT_TOKEN='%s' AG_INSECURE_TLS='%s' bash /tmp/ag-agent.sh",
-				raw, server, token, insecure,
+				"curl -fsSL '%s' -o /tmp/accessguard-agent.deb && curl -fsSL %s/scripts/install-agent-linux.sh -o /tmp/ag-install.sh && sudo AG_DEB_FILE=/tmp/accessguard-agent.deb AG_VERSION='%s' AG_SERVER_URL='%s' AG_ENROLLMENT_TOKEN='%s' AG_INSECURE_TLS='%s' bash /tmp/ag-install.sh",
+				debURL, raw, agentVer, server, token, insecure,
+			)
+			out["deb_url"] = debURL
+			out["dpkg_only"] = fmt.Sprintf(
+				"curl -fsSL '%s' -o /tmp/accessguard-agent.deb && sudo dpkg -i /tmp/accessguard-agent.deb",
+				debURL,
 			)
 		} else {
 			out["one_liner"] = fmt.Sprintf(
-				"# Manual: set your own server URL if needed\ncurl -fsSL %s/scripts/install-agent-linux.sh | sudo AG_SERVER_URL='https://YOUR_SERVER' AG_ENROLLMENT_TOKEN='%s' AG_INSECURE_TLS='%s' bash",
-				raw, token, insecure,
+				"curl -fsSL '%s' -o /tmp/accessguard-agent.deb && sudo AG_DEB_FILE=/tmp/accessguard-agent.deb AG_VERSION='%s' AG_SERVER_URL='https://YOUR_SERVER' AG_ENROLLMENT_TOKEN='%s' AG_INSECURE_TLS='%s' bash <(curl -fsSL %s/scripts/install-agent-linux.sh)",
+				debURL, agentVer, token, insecure, raw,
 			)
 			out["enroll_only"] = fmt.Sprintf(
-				"sudo /usr/local/bin/accessguard-agent -config /etc/accessguard/agent.json -enroll\n# put token into agent.json enrollment_token first: %s",
+				"sudo /usr/bin/accessguard-agent -config /etc/accessguard/agent.json -enroll\n# put token into agent.json enrollment_token first: %s",
 				token,
 			)
+			out["deb_url"] = debURL
 		}
 		out["approve_hint"] = "After enroll: Admin UI → Devices → Approve"
 	case "windows":
