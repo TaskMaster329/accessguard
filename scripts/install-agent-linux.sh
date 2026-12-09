@@ -70,7 +70,7 @@ cat >"$CONFIG_FILE" <<EOF
   "device_id": "",
   "device_token": "",
   "state_dir": "${CONFIG_DIR}",
-  "agent_version": "0.1.16",
+  "agent_version": "0.1.17",
   "os_family": "linux",
   "insecure_tls": ${INSECURE}
 }

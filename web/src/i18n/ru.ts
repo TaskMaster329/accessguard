@@ -247,7 +247,7 @@ const ru = {
     rolloutOk: 'Команды поставлены в очередь',
     outdated: 'устарел',
     upToDate: 'ок',
-    publishHint: 'Пакет: scripts/publish-agent-release.sh на сервере AccessGuard',
+    publishHint: 'Пакет: publish-agent-release.sh на сервере — без логина; агенты обновятся сами',
   },
   errors: {
     unauthorized: 'Нужна авторизация',

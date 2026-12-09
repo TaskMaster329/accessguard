@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -410,7 +411,56 @@ func (a *App) handlePatchSettings(w http.ResponseWriter, r *http.Request, ac *ad
 	a.handleGetSettings(w, r, ac)
 }
 
+func (a *App) importAgentReleaseManifests(ctx context.Context) {
+	dir := filepath.Join(a.Cfg.DataDir, "updates")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		var m struct {
+			Version        string `json:"version"`
+			OSFamily       string `json:"os_family"`
+			ChecksumSHA256 string `json:"checksum_sha256"`
+			FilePath       string `json:"file_path"`
+			Channel        string `json:"channel"`
+			SignatureB64   string `json:"signature_b64"`
+			MinServer      string `json:"min_server"`
+		}
+		if json.Unmarshal(b, &m) != nil || m.Version == "" || m.OSFamily == "" || m.ChecksumSHA256 == "" || m.FilePath == "" {
+			continue
+		}
+		if m.Channel == "" {
+			m.Channel = "stable"
+		}
+		if m.SignatureB64 == "" {
+			m.SignatureB64 = "unsigned"
+		}
+		if m.MinServer == "" {
+			m.MinServer = "0.1.0"
+		}
+		bin := filepath.Join(dir, m.FilePath)
+		if _, err := os.Stat(bin); err != nil {
+			continue
+		}
+		_, _ = a.DB.Exec(ctx, `DELETE FROM agent_releases WHERE version=$1 AND os_family=$2`, m.Version, m.OSFamily)
+		_, _ = a.DB.Exec(ctx, `
+			INSERT INTO agent_releases(version, os_family, checksum_sha256, signature_b64, min_server, channel, file_path)
+			VALUES($1,$2,$3,$4,$5,$6,$7)`,
+			m.Version, m.OSFamily, m.ChecksumSHA256, m.SignatureB64, m.MinServer, m.Channel, m.FilePath)
+	}
+}
+
 func (a *App) handleListReleases(w http.ResponseWriter, r *http.Request, _ *adminCtx) {
+	a.importAgentReleaseManifests(r.Context())
 	rows, err := a.DB.Query(r.Context(), `
 		SELECT id::text, version, os_family, checksum_sha256, signature_b64, min_server, channel, file_path, created_at
 		FROM agent_releases ORDER BY created_at DESC`)

@@ -364,6 +364,7 @@ func (a *App) handleAgentUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
+	a.importAgentReleaseManifests(r.Context())
 	var osFamily string
 	_ = a.DB.QueryRow(r.Context(), `SELECT os_family FROM devices WHERE id=$1`, dev.ID).Scan(&osFamily)
 	current := r.URL.Query().Get("current")

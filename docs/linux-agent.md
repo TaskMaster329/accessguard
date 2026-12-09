@@ -104,7 +104,7 @@ sudo tee /etc/accessguard/agent.json >/dev/null <<'EOF'
   "device_id": "",
   "device_token": "",
   "state_dir": "/etc/accessguard",
-  "agent_version": "0.1.16",
+  "agent_version": "0.1.17",
   "os_family": "linux",
   "insecure_tls": true
 }

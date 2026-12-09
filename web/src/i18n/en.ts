@@ -249,7 +249,7 @@ const en: Dictionary = {
     rolloutOk: 'Commands queued',
     outdated: 'outdated',
     upToDate: 'ok',
-    publishHint: 'Publish via scripts/publish-agent-release.sh on AccessGuard host',
+    publishHint: 'publish-agent-release.sh on server host — no login; agents auto-update',
   },
   errors: {
     unauthorized: 'Auth required',

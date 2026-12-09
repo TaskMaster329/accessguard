@@ -33,7 +33,7 @@ func main() {
 	}
 	cfg.ConfigPath = *cfgPath
 	if cfg.AgentVersion == "" {
-		cfg.AgentVersion = "0.1.16"
+		cfg.AgentVersion = "0.1.17"
 	}
 	if cfg.OSFamily == "" {
 		if runtime.GOOS == "windows" {
@@ -136,7 +136,12 @@ func main() {
 }
 
 func heartbeatLoop(ctx context.Context, client *agentcore.Client, bg *agentcore.BreakGlassStore, restartCh chan<- struct{}) {
-	tick := 0
+	requestRestart := func() {
+		select {
+		case restartCh <- struct{}{}:
+		default:
+		}
+	}
 	run := func() {
 		hb, err := client.Heartbeat(ctx)
 		if err != nil {
@@ -148,10 +153,7 @@ func heartbeatLoop(ctx context.Context, client *agentcore.Client, bg *agentcore.
 					ver := agentcore.CommandVersion(cmd.Payload)
 					if err := client.MaybeApplyUpdate(ctx, ver); err != nil {
 						if err == agentcore.ErrRestartNeeded {
-							select {
-							case restartCh <- struct{}{}:
-							default:
-							}
+							requestRestart()
 							return
 						}
 						log.Printf("update command: %v", err)
@@ -166,19 +168,13 @@ func heartbeatLoop(ctx context.Context, client *agentcore.Client, bg *agentcore.
 				_ = bg.Ack(acked)
 			}
 		}
-		// Periodic self-check for published releases (every ~10 min).
-		tick++
-		if tick%10 == 0 {
-			if err := client.MaybeApplyUpdate(ctx, ""); err != nil {
-				if err == agentcore.ErrRestartNeeded {
-					select {
-					case restartCh <- struct{}{}:
-					default:
-					}
-				} else {
-					log.Printf("update check: %v", err)
-				}
+		// Auto-update when a newer package is published — no Admin login / Rollout.
+		if err := client.MaybeApplyUpdate(ctx, ""); err != nil {
+			if err == agentcore.ErrRestartNeeded {
+				requestRestart()
+				return
 			}
+			log.Printf("update check: %v", err)
 		}
 	}
 	run()
