@@ -57,9 +57,11 @@ func (a *App) dispatchNotifications(ctx context.Context, requestID uuid.UUID, us
 	if domain != "" {
 		who = domain + `\` + username
 	}
-	msg := fmt.Sprintf("AccessGuard: login request\nUser: %s\nDevice: %s\nType: %s\nIP: %s",
-		who, deviceName, authType, sourceIP)
-	smtpMsg := msg + fmt.Sprintf("\nApprove token: %s\nDeny token: %s", approveTok, denyTok)
+	var ttl int
+	_ = a.DB.QueryRow(ctx, `SELECT approval_ttl_seconds FROM security_settings WHERE id=1`).Scan(&ttl)
+	msg := formatTelegramLoginHTML(who, deviceName, authType, sourceIP, ttl)
+	smtpMsg := fmt.Sprintf("AccessGuard: login request\nUser: %s\nDevice: %s\nType: %s\nIP: %s\nApprove token: %s\nDeny token: %s",
+		who, deviceName, authType, sourceIP, approveTok, denyTok)
 
 	send := func(c ch) string {
 		plain, err := crypto.Decrypt(a.MasterKey, c.configEnc)

@@ -309,6 +309,29 @@ export interface AgentRelease {
   created_at: string;
 }
 
+export interface AgentFleetUpdate {
+  phase: 'idle' | 'queued' | 'delivered' | 'applying' | 'done' | 'failed' | string;
+  active?: boolean;
+  target_version?: string;
+  command_status?: string;
+  queued_at?: string;
+  acked_at?: string;
+}
+
+export interface AgentFleetProgress {
+  percent: number;
+  phase: string;
+  message?: string;
+  active: number;
+  outdated: number;
+  queued: number;
+  delivered: number;
+  applying: number;
+  done: number;
+  failed: number;
+  done_flag?: boolean;
+}
+
 export interface AgentFleetRow {
   id: string;
   name: string;
@@ -320,6 +343,7 @@ export interface AgentFleetRow {
   outdated: boolean;
   online: boolean;
   last_seen_at?: string | null;
+  update?: AgentFleetUpdate;
 }
 
 export interface UpdateProgressStep {

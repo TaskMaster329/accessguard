@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -549,7 +550,36 @@ func (a *App) handleAgentFleet(w http.ResponseWriter, r *http.Request, _ *adminC
 		return
 	}
 	defer rows.Close()
+
+	type updCmd struct {
+		status  string
+		target  string
+		created time.Time
+		acked   *time.Time
+	}
+	cmds := map[string]updCmd{}
+	crows, _ := a.DB.Query(r.Context(), `
+		SELECT DISTINCT ON (device_id)
+			device_id::text, status, coalesce(payload->>'version',''), created_at, acked_at
+		FROM device_commands
+		WHERE command='update' AND created_at > now() - interval '2 hours'
+		ORDER BY device_id, created_at DESC`)
+	if crows != nil {
+		defer crows.Close()
+		for crows.Next() {
+			var did, st, ver string
+			var created time.Time
+			var acked *time.Time
+			if crows.Scan(&did, &st, &ver, &created, &acked) == nil {
+				cmds[did] = updCmd{status: st, target: ver, created: created, acked: acked}
+			}
+		}
+	}
+
 	items := make([]map[string]any, 0)
+	summary := map[string]int{
+		"queued": 0, "delivered": 0, "applying": 0, "done": 0, "failed": 0, "active": 0, "outdated": 0,
+	}
 	for rows.Next() {
 		var id, name, host, os, status, ver string
 		var last *time.Time
@@ -560,13 +590,106 @@ func (a *App) handleAgentFleet(w http.ResponseWriter, r *http.Request, _ *adminC
 			ORDER BY created_at DESC LIMIT 1`, os).Scan(&latest)
 		outdated := latest != "" && ver != "" && ver != latest
 		online := last != nil && status == "approved" && time.Since(*last) < 10*time.Minute
+		if outdated {
+			summary["outdated"]++
+		}
+
+		upd := map[string]any{"phase": "idle", "active": false}
+		if cmd, ok := cmds[id]; ok {
+			target := cmd.target
+			if target == "" {
+				target = latest
+			}
+			upd["target_version"] = target
+			upd["command_status"] = cmd.status
+			upd["queued_at"] = cmd.created
+			if cmd.acked != nil {
+				upd["acked_at"] = cmd.acked
+			}
+			phase := "queued"
+			active := true
+			switch {
+			case cmd.status == "pending":
+				phase = "queued"
+				summary["queued"]++
+			case cmd.status == "failed":
+				phase = "failed"
+				active = false
+				summary["failed"]++
+			case ver != "" && target != "" && ver == target:
+				phase = "done"
+				active = false
+				summary["done"]++
+			case cmd.acked != nil && time.Since(*cmd.acked) > 20*time.Minute && ver != target:
+				phase = "failed"
+				active = false
+				summary["failed"]++
+			case cmd.status == "acked" && (ver == "" || ver != target):
+				// Just pulled vs already restarting / dpkg in progress.
+				if cmd.acked != nil && time.Since(*cmd.acked) < 45*time.Second {
+					phase = "delivered"
+					summary["delivered"]++
+				} else {
+					phase = "applying"
+					summary["applying"]++
+				}
+			default:
+				phase = "delivered"
+				summary["delivered"]++
+			}
+			upd["phase"] = phase
+			upd["active"] = active
+			if active {
+				summary["active"]++
+			}
+		}
+
 		items = append(items, map[string]any{
 			"id": id, "name": name, "hostname": host, "os_family": os, "status": status,
 			"agent_version": ver, "latest_version": latest, "outdated": outdated,
-			"online": online, "last_seen_at": last,
+			"online": online, "last_seen_at": last, "update": upd,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+
+	// Fleet toolbar percent: weight phases toward completion.
+	activeOrRecent := summary["queued"] + summary["delivered"] + summary["applying"] + summary["done"] + summary["failed"]
+	percent := 0
+	phase := "idle"
+	msg := ""
+	if activeOrRecent > 0 {
+		// done=100, applying=66, delivered=40, queued=15, failed counted as terminal
+		score := summary["done"]*100 + summary["applying"]*66 + summary["delivered"]*40 + summary["queued"]*15 + summary["failed"]*100
+		percent = score / activeOrRecent
+		switch {
+		case summary["active"] > 0 && summary["queued"] > 0 && summary["delivered"]+summary["applying"]+summary["done"] == 0:
+			phase = "queued"
+		case summary["active"] > 0 && summary["applying"] > 0:
+			phase = "applying"
+		case summary["active"] > 0 && summary["delivered"] > 0:
+			phase = "delivered"
+		case summary["active"] == 0 && summary["failed"] > 0 && summary["done"] == 0:
+			phase = "failed"
+			percent = 100
+		case summary["active"] == 0:
+			phase = "done"
+			percent = 100
+		default:
+			phase = "applying"
+		}
+		msg = fmt.Sprintf("queued=%d delivered=%d applying=%d done=%d failed=%d",
+			summary["queued"], summary["delivered"], summary["applying"], summary["done"], summary["failed"])
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items": items, "total": len(items),
+		"progress": map[string]any{
+			"percent": percent, "phase": phase, "message": msg,
+			"active": summary["active"], "outdated": summary["outdated"],
+			"queued": summary["queued"], "delivered": summary["delivered"],
+			"applying": summary["applying"], "done": summary["done"], "failed": summary["failed"],
+			"done_flag": summary["active"] == 0 && activeOrRecent > 0,
+		},
+	})
 }
 
 func (a *App) handleAgentUpdateRollout(w http.ResponseWriter, r *http.Request, ac *adminCtx) {

@@ -12,6 +12,7 @@ import type {
   LoginRequest,
   LoginResponse,
   NotificationProvider,
+  AgentFleetProgress,
   AgentFleetRow,
   Paginated,
   Permission,
@@ -424,8 +425,8 @@ export const api = {
         body: JSON.stringify(payload),
       });
     },
-    fleet(): Promise<Paginated<AgentFleetRow>> {
-      return apiRequest<Paginated<AgentFleetRow>>('/agent-fleet');
+    fleet(): Promise<Paginated<AgentFleetRow> & { progress?: AgentFleetProgress }> {
+      return apiRequest('/agent-fleet');
     },
     rollout(payload?: {
       os_family?: string;

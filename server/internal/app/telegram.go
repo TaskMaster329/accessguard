@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -215,11 +216,11 @@ func (a *App) routeTelegramCallback(token string, u telegramUpdate) {
 		probeID, action := parts[1], parts[2]
 		_ = answerTelegramCallback(token, cq.ID, "OK")
 		if cq.Message != nil {
-			text := "✅ AccessGuard: OK"
+			text := "<b>🛡 AccessGuard</b>\n✅ Канал работает"
 			if action != "ok" {
-				text = "❌ AccessGuard: FAIL"
+				text = "<b>🛡 AccessGuard</b>\n❌ Проверка не пройдена"
 			}
-			_ = editTelegramMessage(token, chatID, cq.Message.MessageID, text)
+			_ = editTelegramMessageHTML(token, chatID, cq.Message.MessageID, text)
 		}
 		if v, ok := a.telegramProbes.Load(probeID); ok {
 			w := v.(*telegramProbeWaiter)
@@ -243,22 +244,20 @@ func (a *App) routeTelegramCallback(token string, u telegramUpdate) {
 			decision = "DENIED"
 		}
 		actionTok := parts[2]
-		final, note := a.consumeTelegramActionToken(context.Background(), actionTok, decision)
-		label := "✅ APPROVED"
-		if final == "DENIED" {
-			label = "❌ DENIED"
-		} else if final == "EXPIRED" {
-			label = "⌛ EXPIRED"
-		} else if final == "" {
-			label = "⚠️ " + note
+		final, note, requestID := a.consumeTelegramActionToken(context.Background(), actionTok, decision)
+		toast := "✅ Разрешено"
+		switch final {
+		case "DENIED":
+			toast = "❌ Отклонено"
+		case "EXPIRED":
+			toast = "⌛ Истекло"
+		case "":
+			toast = "⚠️ " + note
 		}
-		_ = answerTelegramCallback(token, cq.ID, label)
+		_ = answerTelegramCallback(token, cq.ID, toast)
 		if cq.Message != nil {
-			text := "AccessGuard: " + label
-			if note != "" && final == "" {
-				text = "AccessGuard: " + note
-			}
-			_ = editTelegramMessage(token, chatID, cq.Message.MessageID, text)
+			text := formatTelegramDecisionHTML(context.Background(), a, requestID, final, note)
+			_ = editTelegramMessageHTML(token, chatID, cq.Message.MessageID, text)
 		}
 	}
 }
@@ -266,8 +265,7 @@ func (a *App) routeTelegramCallback(token string, u telegramUpdate) {
 // consumeTelegramActionToken applies an inline-button decision.
 // Returns final request status (APPROVED/DENIED/EXPIRED) on success / idempotent replay,
 // or empty status + short note on hard failure.
-func (a *App) consumeTelegramActionToken(ctx context.Context, rawToken, decision string) (finalStatus, note string) {
-	var requestID uuid.UUID
+func (a *App) consumeTelegramActionToken(ctx context.Context, rawToken, decision string) (finalStatus, note string, requestID uuid.UUID) {
 	var tokenID uuid.UUID
 	var exp time.Time
 	var consumed *time.Time
@@ -277,7 +275,7 @@ func (a *App) consumeTelegramActionToken(ctx context.Context, rawToken, decision
 		WHERE token_hash=$1 AND decision=$2`, crypto.SHA256Hex(rawToken), decision).
 		Scan(&tokenID, &requestID, &exp, &consumed)
 	if err != nil {
-		return "", "invalid token"
+		return "", "invalid token", uuid.Nil
 	}
 	statusOf := func() string {
 		var st string
@@ -289,32 +287,32 @@ func (a *App) consumeTelegramActionToken(ctx context.Context, rawToken, decision
 		st := statusOf()
 		switch st {
 		case "APPROVED", "DENIED", "EXPIRED":
-			return st, ""
+			return st, "", requestID
 		}
 		if time.Now().After(exp) {
-			return "", "token expired"
+			return "", "token expired", requestID
 		}
-		return "", "token already used"
+		return "", "token already used", requestID
 	}
 	tag, err := a.DB.Exec(ctx, `
 		UPDATE approval_action_tokens SET consumed_at=now() WHERE id=$1 AND consumed_at IS NULL`, tokenID)
 	if err != nil || tag.RowsAffected() == 0 {
 		st := statusOf()
 		if st == "APPROVED" || st == "DENIED" || st == "EXPIRED" {
-			return st, ""
+			return st, "", requestID
 		}
-		return "", "token already used"
+		return "", "token already used", requestID
 	}
 	if err := a.Decide(ctx, requestID.String(), decision, "user", "telegram", "inline_button"); err != nil {
 		st := statusOf()
 		// Race with UI / second click: decision already applied — treat as success.
 		if st == "APPROVED" || st == "DENIED" || st == "EXPIRED" {
-			return st, ""
+			return st, "", requestID
 		}
 		a.Log.Warn("telegram approve decide failed", "request_id", requestID.String(), "err", err)
-		return "", "decide failed"
+		return "", "decide failed", requestID
 	}
-	return decision, ""
+	return decision, "", requestID
 }
 
 func isChatIDCommand(text string) bool {
@@ -498,7 +496,85 @@ func sendTelegram(cfg map[string]any, chatID, text string, log *slog.Logger) str
 	if token == "" {
 		return "ProviderUnavailable"
 	}
-	return sendTelegramPayload(token, map[string]any{"chat_id": chatID, "text": text}, log)
+	return sendTelegramPayload(token, map[string]any{
+		"chat_id": chatID, "text": text,
+		"disable_web_page_preview": true,
+	}, log)
+}
+
+// formatTelegramLoginHTML builds a rich HTML card for a login approval request.
+func formatTelegramLoginHTML(who, device, authType, sourceIP string, ttlSec int) string {
+	if ttlSec <= 0 {
+		ttlSec = 120
+	}
+	ttl := fmt.Sprintf("%d сек", ttlSec)
+	if ttlSec >= 60 {
+		m := ttlSec / 60
+		s := ttlSec % 60
+		if s == 0 {
+			ttl = fmt.Sprintf("%d мин", m)
+		} else {
+			ttl = fmt.Sprintf("%d мин %d сек", m, s)
+		}
+	}
+	e := html.EscapeString
+	return fmt.Sprintf(
+		"<b>🛡 AccessGuard</b> · запрос на вход\n"+
+			"━━━━━━━━━━━━━━━━\n"+
+			"👤 <b>Пользователь</b>  <code>%s</code>\n"+
+			"💻 <b>Устройство</b>   <code>%s</code>\n"+
+			"🔐 <b>Тип</b>          <code>%s</code>\n"+
+			"🌐 <b>IP</b>           <code>%s</code>\n"+
+			"⏱ <b>TTL</b>          %s\n"+
+			"━━━━━━━━━━━━━━━━\n"+
+			"<i>Нажмите кнопку ниже</i>",
+		e(who), e(device), e(authType), e(sourceIP), e(ttl),
+	)
+}
+
+func formatTelegramDecisionHTML(ctx context.Context, a *App, requestID uuid.UUID, final, note string) string {
+	e := html.EscapeString
+	headline := "⚠️ Не удалось применить"
+	if final == "APPROVED" {
+		headline = "✅ Вход разрешён"
+	} else if final == "DENIED" {
+		headline = "❌ Вход отклонён"
+	} else if final == "EXPIRED" {
+		headline = "⌛ Запрос истёк"
+	} else if note != "" {
+		headline = "⚠️ " + e(note)
+	}
+	if requestID == uuid.Nil {
+		return "<b>🛡 AccessGuard</b>\n" + headline
+	}
+	var user, domain, authType, ip, device string
+	var decided *time.Time
+	_ = a.DB.QueryRow(ctx, `
+		SELECT coalesce(ar.username_hint,''), coalesce(ar.domain_hint,''),
+		       coalesce(ar.auth_type,''), coalesce(ar.source_ip,''),
+		       coalesce(d.name,''), ar.decided_at
+		FROM approval_requests ar
+		LEFT JOIN devices d ON d.id=ar.device_id
+		WHERE ar.id=$1`, requestID).
+		Scan(&user, &domain, &authType, &ip, &device, &decided)
+	who := user
+	if domain != "" {
+		who = domain + `\` + user
+	}
+	when := time.Now().UTC().Format("15:04 UTC")
+	if decided != nil {
+		when = decided.UTC().Format("15:04 UTC")
+	}
+	return fmt.Sprintf(
+		"<b>🛡 AccessGuard</b>\n"+
+			"%s\n"+
+			"━━━━━━━━━━━━━━━━\n"+
+			"👤 <code>%s</code>\n"+
+			"💻 <code>%s</code> · <code>%s</code>\n"+
+			"🌐 <code>%s</code>\n"+
+			"🕒 %s",
+		headline, e(who), e(device), e(authType), e(ip), e(when),
+	)
 }
 
 // sendTelegramApproval sends login request with Approve / Deny inline buttons.
@@ -509,13 +585,15 @@ func sendTelegramApproval(cfg map[string]any, chatID, text, approveTok, denyTok 
 		return "ProviderUnavailable"
 	}
 	payload := map[string]any{
-		"chat_id": chatID,
-		"text":    text,
+		"chat_id":    chatID,
+		"text":       text,
+		"parse_mode": "HTML",
+		"disable_web_page_preview": true,
 		"reply_markup": map[string]any{
 			"inline_keyboard": [][]map[string]string{
 				{
-					{"text": "✅ Approve", "callback_data": "aga:A:" + approveTok},
-					{"text": "❌ Deny", "callback_data": "aga:D:" + denyTok},
+					{"text": "✅ Разрешить", "callback_data": "aga:A:" + approveTok},
+					{"text": "❌ Отклонить", "callback_data": "aga:D:" + denyTok},
 				},
 			},
 		},
@@ -525,8 +603,12 @@ func sendTelegramApproval(cfg map[string]any, chatID, text, approveTok, denyTok 
 
 func sendTelegramProbe(token, chatID, probeID string, log *slog.Logger) (messageID int64, status string) {
 	payload := map[string]any{
-		"chat_id": chatID,
-		"text":    "AccessGuard · channel test\nTap a button within 30 seconds.",
+		"chat_id":    chatID,
+		"parse_mode": "HTML",
+		"disable_web_page_preview": true,
+		"text": "<b>🛡 AccessGuard</b> · проверка канала\n" +
+			"━━━━━━━━━━━━━━━━\n" +
+			"<i>Нажмите кнопку в течение 30 секунд</i>",
 		"reply_markup": map[string]any{
 			"inline_keyboard": [][]map[string]string{
 				{
@@ -596,10 +678,16 @@ func answerTelegramCallback(token, callbackID, text string) error {
 }
 
 func editTelegramMessage(token, chatID string, messageID int64, text string) error {
+	return editTelegramMessageHTML(token, chatID, messageID, html.EscapeString(text))
+}
+
+func editTelegramMessageHTML(token, chatID string, messageID int64, text string) error {
 	body, _ := json.Marshal(map[string]any{
 		"chat_id":    chatID,
 		"message_id": messageID,
 		"text":       text,
+		"parse_mode": "HTML",
+		"disable_web_page_preview": true,
 		"reply_markup": map[string]any{
 			"inline_keyboard": []any{},
 		},
