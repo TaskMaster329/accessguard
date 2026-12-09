@@ -67,12 +67,17 @@ export function DeviceDetailPage() {
 
   async function remove() {
     if (!id || !device) return;
-    if (!window.confirm(`${t.common.delete}: ${device.name}?`)) return;
+    const msg = (t.devices.deleteConfirm || '').replace('{name}', device.name);
+    if (!window.confirm(msg || `${t.common.delete}: ${device.name}?`)) return;
+    setSaving(true);
+    setError(null);
     try {
-      await api.devices.remove(id);
+      await api.devices.remove(id, { purgeAgent: true });
       navigate('/devices');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t.errors.network);
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -137,8 +142,14 @@ export function DeviceDetailPage() {
         title={device?.name || t.devices.detail}
         actions={
           <div className="inline-actions">
-            <button type="button" className="btn btn-danger" onClick={() => void remove()}>
-              {t.common.delete}
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={saving}
+              onClick={() => void remove()}
+              title={saving ? t.devices.deleteWaiting : undefined}
+            >
+              {saving ? t.devices.deleteWaiting : t.common.delete}
             </button>
             <Link to="/devices" className="btn btn-secondary">
               {t.common.back}

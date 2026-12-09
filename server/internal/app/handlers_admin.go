@@ -577,6 +577,54 @@ func (a *App) handleRejectDevice(w http.ResponseWriter, r *http.Request, ac *adm
 
 func (a *App) handleDeleteDevice(w http.ResponseWriter, r *http.Request, ac *adminCtx) {
 	id := r.PathValue("id")
+	// Default: queue remote uninstall (PAM rollback + package purge) before DB delete.
+	purgeAgent := r.URL.Query().Get("purge_agent") != "0" && r.URL.Query().Get("purge_agent") != "false"
+
+	var enrolled bool
+	var lastSeen *time.Time
+	err := a.DB.QueryRow(r.Context(), `
+		SELECT coalesce(cert_fingerprint,'') <> '', last_seen_at
+		FROM devices WHERE id=$1`, id).Scan(&enrolled, &lastSeen)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not found")
+		return
+	}
+
+	uninstall := map[string]any{"queued": false, "acked": false, "skipped": !purgeAgent || !enrolled}
+	if purgeAgent && enrolled {
+		_, err = a.DB.Exec(r.Context(), `
+			INSERT INTO device_commands(device_id, command, payload, status)
+			VALUES($1,'uninstall','{}'::jsonb,'pending')`, id)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		uninstall["queued"] = true
+		// Wait for agent heartbeat to pull the command (acked = delivered).
+		// Online agents usually heartbeat within ~60s; nginx read timeout is 130s.
+		wait := 95 * time.Second
+		if lastSeen == nil || time.Since(*lastSeen) > 10*time.Minute {
+			wait = 8 * time.Second // offline: don't block the UI long
+		}
+		deadline := time.Now().Add(wait)
+		for time.Now().Before(deadline) {
+			var st string
+			qerr := a.DB.QueryRow(r.Context(), `
+				SELECT status FROM device_commands
+				WHERE device_id=$1 AND command='uninstall'
+				ORDER BY created_at DESC LIMIT 1`, id).Scan(&st)
+			if qerr == nil && st == "acked" {
+				uninstall["acked"] = true
+				break
+			}
+			select {
+			case <-r.Context().Done():
+				deadline = time.Now()
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
+
 	tx, err := a.DB.Begin(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "tx")
@@ -609,9 +657,9 @@ func (a *App) handleDeleteDevice(w http.ResponseWriter, r *http.Request, ac *adm
 		return
 	}
 	_, _ = a.DB.Exec(r.Context(), `
-		INSERT INTO audit_events(actor, action, object, source_ip, result)
-		VALUES($1,'device.delete',$2,$3,'ok')`, ac.Email, id, clientIP(r))
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+		INSERT INTO audit_events(actor, action, object, source_ip, result, detail)
+		VALUES($1,'device.delete',$2,$3,'ok',$4)`, ac.Email, id, clientIP(r), mustJSON(uninstall))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "uninstall": uninstall})
 }
 
 func mustJSON(v any) []byte {

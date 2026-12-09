@@ -19,7 +19,7 @@ import (
 
 // Version is the running binary version (override with -ldflags "-X main.Version=...").
 // Heartbeat always reports this — stale agent.json must not pin an old UI version.
-var Version = "0.1.19"
+var Version = "0.1.20"
 
 func main() {
 	cfgPath := flag.String("config", defaultConfigPath(), "path to agent.json")
@@ -30,10 +30,17 @@ func main() {
 	testAuth := flag.String("auth-type", defaultAuthType(), "auth_type for -test-login")
 	testIP := flag.String("source-ip", "127.0.0.1", "source_ip for -test-login")
 	showVersion := flag.Bool("version", false, "print agent version and exit")
+	doUninstall := flag.Bool("uninstall", false, "rollback PAM hooks and purge accessguard-agent package, then exit")
 	flag.Parse()
 
 	if *showVersion {
 		fmt.Println(Version)
+		return
+	}
+	if *doUninstall {
+		if err := agentcore.UninstallHost(); err != nil && err != agentcore.ErrUninstallStarted {
+			log.Fatalf("uninstall: %v", err)
+		}
 		return
 	}
 
@@ -170,6 +177,15 @@ func heartbeatLoop(ctx context.Context, client *agentcore.Client, bg *agentcore.
 						}
 						log.Printf("update command: %v", err)
 					}
+				case "uninstall":
+					log.Printf("uninstall command received — rolling back PAM + package")
+					if err := agentcore.UninstallHost(); err != nil {
+						if err == agentcore.ErrUninstallStarted {
+							log.Printf("exiting after uninstall schedule")
+							os.Exit(0)
+						}
+						log.Printf("uninstall command: %v", err)
+					}
 				default:
 					log.Printf("unknown device command: %s", cmd.Command)
 				}
@@ -190,7 +206,7 @@ func heartbeatLoop(ctx context.Context, client *agentcore.Client, bg *agentcore.
 		}
 	}
 	run()
-	t := time.NewTicker(60 * time.Second)
+	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
 	for {
 		select {

@@ -1,10 +1,28 @@
 #!/bin/sh
 set -e
-if [ "$1" = "purge" ]; then
-  rm -f /etc/accessguard/agent.json
-  rmdir /etc/accessguard 2>/dev/null || true
+
+strip_pam() {
+  for f in /etc/pam.d/sshd /etc/pam.d/login /etc/pam.d/common-auth /etc/pam.d/common-account; do
+    if [ -f "$f" ] && grep -q 'pam_accessguard\.so' "$f" 2>/dev/null; then
+      cp -a "$f" "$f.accessguard-uninstall.bak.$(date +%s)" 2>/dev/null || true
+      sed -i '/pam_accessguard\.so/d' "$f" 2>/dev/null || true
+    fi
+  done
+}
+
+# Always strip PAM on remove/purge so SSH is not left pointing at a missing .so
+if [ "$1" = "remove" ] || [ "$1" = "purge" ] || [ "$1" = "disappear" ]; then
+  strip_pam
 fi
+
+if [ "$1" = "purge" ]; then
+  rm -rf /etc/accessguard /var/lib/accessguard /var/run/accessguard
+  rm -f /usr/local/bin/accessguard-agent 2>/dev/null || true
+fi
+
 if command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload || true
+  systemctl reset-failed accessguard-agent.service >/dev/null 2>&1 || true
 fi
+
 exit 0

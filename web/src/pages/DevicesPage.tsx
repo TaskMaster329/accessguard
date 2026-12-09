@@ -29,6 +29,7 @@ export function DevicesPage() {
   const [name, setName] = useState('');
   const [hostname, setHostname] = useState('');
   const [osFamily, setOsFamily] = useState<'' | 'windows' | 'linux'>('');
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -68,12 +69,17 @@ export function DevicesPage() {
   }
 
   async function removeDevice(d: Device) {
-    if (!window.confirm(`${t.common.delete}: ${d.name}?`)) return;
+    const msg = (t.devices.deleteConfirm || '').replace('{name}', d.name);
+    if (!window.confirm(msg || `${t.common.delete}: ${d.name}?`)) return;
+    setBusyId(d.id);
+    setError(null);
     try {
-      await api.devices.remove(d.id);
+      await api.devices.remove(d.id, { purgeAgent: true });
       setItems((prev) => prev.filter((x) => x.id !== d.id));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t.errors.network);
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -176,9 +182,10 @@ export function DevicesPage() {
                       <button
                         type="button"
                         className="btn btn-sm btn-danger"
+                        disabled={busyId === d.id}
                         onClick={() => void removeDevice(d)}
                       >
-                        {t.common.delete}
+                        {busyId === d.id ? t.devices.deleteWaiting : t.common.delete}
                       </button>
                     </div>
                   </td>

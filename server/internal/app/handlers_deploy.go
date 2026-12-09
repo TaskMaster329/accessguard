@@ -52,7 +52,7 @@ func (a *App) latestLinuxAgentDeb(ctx context.Context) (version, debURL string) 
 		ver = strings.TrimSpace(a.Cfg.AppVersion)
 	}
 	if ver == "" || ver == "0.1.0" {
-		ver = "0.1.19"
+		ver = "0.1.20"
 	}
 	debURL = fmt.Sprintf(
 		"https://github.com/%s/releases/download/v%s/accessguard-agent_%s_amd64.deb",

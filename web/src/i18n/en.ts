@@ -145,6 +145,9 @@ const en: Dictionary = {
     unbind: 'Unbind',
     noHostUsers: 'Empty until agent heartbeat',
     openSecurity: 'Security',
+    deleteConfirm:
+      'Delete device "{name}"?\n\nThis rolls back the host: strip pam_accessguard from PAM, stop the service, and purge the accessguard-agent package.\nAn online agent picks up the command within ~1 min.',
+    deleteWaiting: 'Deleting and rolling back the host agent…',
   },
   users: {
     title: 'Users',

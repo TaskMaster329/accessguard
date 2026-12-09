@@ -231,6 +231,22 @@ sudo systemctl stop accessguard-agent  # на клиенте
 | device not approved | забыли Approve | UI → Approve |
 | PAM deny всегда | агент не запущен / нет socket | `systemctl status accessguard-agent` |
 | SSH отвалился для всех | PAM сломан | консоль/Break-Glass, убрать строки pam_accessguard |
+
+## Удаление / полный откат
+
+Из Admin UI: **Devices → Удалить** — сервер шлёт агенту команду `uninstall` (heartbeat ~1 мин), агент:
+
+1. Убирает строки `pam_accessguard` из `/etc/pam.d/sshd` (и login/common-* если были)
+2. Останавливает сервис
+3. `dpkg --purge accessguard-agent` + чистит `/etc/accessguard`
+
+Вручную на хосте:
+
+```bash
+sudo /usr/bin/accessguard-agent -uninstall
+# или
+sudo bash scripts/uninstall-agent-linux.sh
+```
 | нет уведомлений | нет каналов у user | привязать Telegram/SMTP |
 
 Логи агента:

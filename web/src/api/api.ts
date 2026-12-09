@@ -168,8 +168,16 @@ export const api = {
     get(id: string): Promise<Device> {
       return apiRequest<Device>(`/devices/${id}`);
     },
-    remove(id: string): Promise<{ ok: boolean; id: string }> {
-      return apiRequest<{ ok: boolean; id: string }>(`/devices/${id}`, {
+    remove(
+      id: string,
+      opts?: { purgeAgent?: boolean },
+    ): Promise<{
+      ok: boolean;
+      id: string;
+      uninstall?: { queued?: boolean; acked?: boolean; skipped?: boolean };
+    }> {
+      const purge = opts?.purgeAgent === false ? '0' : '1';
+      return apiRequest(`/devices/${id}?purge_agent=${purge}`, {
         method: 'DELETE',
       });
     },

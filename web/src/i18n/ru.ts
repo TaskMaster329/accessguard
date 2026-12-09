@@ -143,6 +143,9 @@ const ru = {
     unbind: 'Снять',
     noHostUsers: 'Пока пусто — дождитесь heartbeat агента',
     openSecurity: 'Безопасность',
+    deleteConfirm:
+      'Удалить устройство «{name}»?\n\nНа хосте будет откат: убрать pam_accessguard из PAM, остановить сервис и purge пакета accessguard-agent.\nОнлайн-агент получит команду в течение ~1 мин.',
+    deleteWaiting: 'Удаление и откат агента на хосте…',
   },
   users: {
     title: 'Пользователи',
