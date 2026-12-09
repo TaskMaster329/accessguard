@@ -42,6 +42,8 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/admin/devices/{id}/approve", a.adminHandler("devices.write", a.handleApproveDevice))
 	mux.HandleFunc("POST /api/v1/admin/devices/{id}/reject", a.adminHandler("devices.write", a.handleRejectDevice))
 	mux.HandleFunc("DELETE /api/v1/admin/devices/{id}", a.adminHandler("devices.write", a.handleDeleteDevice))
+	mux.HandleFunc("POST /api/v1/admin/devices/{id}/bindings", a.adminHandler("devices.write", a.handleBindDeviceUser))
+	mux.HandleFunc("DELETE /api/v1/admin/devices/{id}/bindings", a.adminHandler("devices.write", a.handleUnbindDeviceUser))
 	mux.HandleFunc("POST /api/v1/admin/devices/deploy", a.adminHandler("devices.write", a.handleDeployDevice))
 	mux.HandleFunc("GET /api/v1/admin/deploy/info", a.adminHandlerMulti([]string{"devices.read", "dashboard.read"}, a.handleDeployInfo))
 
@@ -73,6 +75,9 @@ func (a *App) Routes() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/admin/audit/events", a.adminHandler("audit.read", a.handleAuditExport))
 	mux.HandleFunc("GET /api/v1/admin/agent-releases", a.adminHandlerMulti([]string{"updates.write", "dashboard.read"}, a.handleListReleases))
+	mux.HandleFunc("POST /api/v1/admin/agent-releases", a.adminHandler("updates.write", a.handleCreateAgentRelease))
+	mux.HandleFunc("GET /api/v1/admin/agent-fleet", a.adminHandlerMulti([]string{"updates.write", "devices.read", "dashboard.read"}, a.handleAgentFleet))
+	mux.HandleFunc("POST /api/v1/admin/agent-updates/rollout", a.adminHandler("updates.write", a.handleAgentUpdateRollout))
 
 	mux.HandleFunc("GET /api/v1/admin/server-updates", a.adminHandlerMulti([]string{"updates.write", "dashboard.read"}, a.handleServerUpdatesStatus))
 	mux.HandleFunc("POST /api/v1/admin/server-updates/check", a.adminHandler("updates.write", a.handleServerUpdatesCheck))

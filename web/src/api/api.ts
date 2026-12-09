@@ -12,6 +12,7 @@ import type {
   LoginRequest,
   LoginResponse,
   NotificationProvider,
+  AgentFleetRow,
   Paginated,
   Permission,
   ProviderCreatePayload,
@@ -206,6 +207,18 @@ export const api = {
         body: JSON.stringify({ reason: reason ?? '' }),
       });
     },
+    bindUser(id: string, localUsername: string, userId: string): Promise<Device> {
+      return apiRequest<Device>(`/devices/${id}/bindings`, {
+        method: 'POST',
+        body: JSON.stringify({ local_username: localUsername, user_id: userId }),
+      });
+    },
+    unbindUser(id: string, localUsername: string): Promise<Device> {
+      return apiRequest<Device>(`/devices/${id}/bindings`, {
+        method: 'DELETE',
+        body: JSON.stringify({ local_username: localUsername }),
+      });
+    },
   },
 
   deploy: {
@@ -388,6 +401,33 @@ export const api = {
   updates: {
     list(): Promise<Paginated<AgentRelease>> {
       return apiRequest<Paginated<AgentRelease>>('/agent-releases');
+    },
+    createRelease(payload: {
+      version: string;
+      os_family: 'linux' | 'windows';
+      checksum_sha256: string;
+      file_path: string;
+      channel?: string;
+      signature_b64?: string;
+      min_server?: string;
+    }): Promise<Paginated<AgentRelease>> {
+      return apiRequest<Paginated<AgentRelease>>('/agent-releases', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+    fleet(): Promise<Paginated<AgentFleetRow>> {
+      return apiRequest<Paginated<AgentFleetRow>>('/agent-fleet');
+    },
+    rollout(payload?: {
+      os_family?: string;
+      version?: string;
+      device_id?: string;
+    }): Promise<{ queued: number; version?: string }> {
+      return apiRequest('/agent-updates/rollout', {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
+      });
     },
     serverStatus(): Promise<ServerUpdateStatus> {
       return apiRequest<ServerUpdateStatus>('/server-updates');

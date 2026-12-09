@@ -329,17 +329,52 @@ func (a *App) handleGetDeviceID(w http.ResponseWriter, r *http.Request, id strin
 		}
 	}
 
+	hostUsers := []map[string]any{}
+	hrows, herr := a.DB.Query(r.Context(), `
+		SELECT h.local_username, h.uid, h.reported_at,
+			b.user_id::text, coalesce(u.username,''), coalesce(u.domain,''), coalesce(u.display_name,''),
+			coalesce(u.telegram_chat_id,''), coalesce(u.status,'')
+		FROM device_host_users h
+		LEFT JOIN device_user_bindings b ON b.device_id=h.device_id AND lower(b.local_username)=lower(h.local_username)
+		LEFT JOIN users u ON u.id=b.user_id
+		WHERE h.device_id=$1
+		ORDER BY CASE WHEN lower(h.local_username) IN ('root','administrator') THEN 0 ELSE 1 END, h.local_username`, id)
+	if herr == nil {
+		defer hrows.Close()
+		for hrows.Next() {
+			var local string
+			var uid *int
+			var reported time.Time
+			var boundID *string
+			var buname, bdomain, bdisplay, btg, bstatus string
+			_ = hrows.Scan(&local, &uid, &reported, &boundID, &buname, &bdomain, &bdisplay, &btg, &bstatus)
+			row := map[string]any{
+				"local_username": local, "uid": uid, "reported_at": reported,
+			}
+			if boundID != nil && *boundID != "" {
+				row["bound_user"] = map[string]any{
+					"id": *boundID, "username": buname, "domain": bdomain,
+					"display_name": bdisplay, "telegram_chat_id": btg, "status": bstatus,
+				}
+			} else {
+				row["bound_user"] = nil
+			}
+			hostUsers = append(hostUsers, row)
+		}
+	}
+
 	users := []map[string]any{}
 	urows, uerr := a.DB.Query(r.Context(), `
-		SELECT u.id::text, u.username, u.domain, u.display_name, u.status, coalesce(u.telegram_chat_id,'')
+		SELECT b.local_username, u.id::text, u.username, u.domain, u.display_name, u.status, coalesce(u.telegram_chat_id,'')
 		FROM device_user_bindings b JOIN users u ON u.id=b.user_id
-		WHERE b.device_id=$1 ORDER BY u.username`, id)
+		WHERE b.device_id=$1 ORDER BY b.local_username`, id)
 	if uerr == nil {
 		defer urows.Close()
 		for urows.Next() {
-			var uid, uname, domain, display, ustatus, tg string
-			_ = urows.Scan(&uid, &uname, &domain, &display, &ustatus, &tg)
+			var local, uid, uname, domain, display, ustatus, tg string
+			_ = urows.Scan(&local, &uid, &uname, &domain, &display, &ustatus, &tg)
 			users = append(users, map[string]any{
+				"local_username": local,
 				"id": uid, "username": uname, "domain": domain, "display_name": display,
 				"status": ustatus, "telegram_chat_id": tg,
 			})
@@ -361,8 +396,95 @@ func (a *App) handleGetDeviceID(w http.ResponseWriter, r *http.Request, id strin
 			"approvals_denied_24h":    approvalsDenied24h,
 		},
 		"recent_approvals": recent,
+		"host_users":       hostUsers,
 		"bound_users":      users,
 	})
+}
+
+func (a *App) handleBindDeviceUser(w http.ResponseWriter, r *http.Request, ac *adminCtx) {
+	id := r.PathValue("id")
+	deviceID, err := uuid.Parse(id)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	var req struct {
+		LocalUsername string `json:"local_username"`
+		UserID        string `json:"user_id"`
+	}
+	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.LocalUsername) == "" || req.UserID == "" {
+		writeErr(w, http.StatusBadRequest, "local_username and user_id required")
+		return
+	}
+	userID, err := uuid.Parse(req.UserID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad user_id")
+		return
+	}
+	local := strings.TrimSpace(req.LocalUsername)
+	var exists bool
+	_ = a.DB.QueryRow(r.Context(), `
+		SELECT EXISTS(SELECT 1 FROM devices WHERE id=$1)`, deviceID).Scan(&exists)
+	if !exists {
+		writeErr(w, http.StatusNotFound, "device not found")
+		return
+	}
+	_ = a.DB.QueryRow(r.Context(), `
+		SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND status='active')`, userID).Scan(&exists)
+	if !exists {
+		writeErr(w, http.StatusBadRequest, "user not found or inactive")
+		return
+	}
+	// Ensure host user row exists (manual bind before first heartbeat).
+	_, _ = a.DB.Exec(r.Context(), `
+		INSERT INTO device_host_users(device_id, local_username, reported_at)
+		VALUES($1,$2,now())
+		ON CONFLICT (device_id, local_username) DO NOTHING`, deviceID, local)
+	_, err = a.DB.Exec(r.Context(), `
+		INSERT INTO device_user_bindings(device_id, local_username, user_id)
+		VALUES($1,$2,$3)
+		ON CONFLICT (device_id, local_username) DO UPDATE SET user_id=EXCLUDED.user_id`,
+		deviceID, local, userID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_, _ = a.DB.Exec(r.Context(), `
+		INSERT INTO audit_events(actor, action, object, source_ip, result, detail)
+		VALUES($1,'device.bind_user',$2,$3,'ok',$4)`,
+		ac.Email, deviceID.String(), clientIP(r),
+		mustJSON(map[string]any{"local_username": local, "user_id": userID.String()}))
+	a.handleGetDeviceID(w, r, id)
+}
+
+func (a *App) handleUnbindDeviceUser(w http.ResponseWriter, r *http.Request, ac *adminCtx) {
+	id := r.PathValue("id")
+	deviceID, err := uuid.Parse(id)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	var req struct {
+		LocalUsername string `json:"local_username"`
+	}
+	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.LocalUsername) == "" {
+		writeErr(w, http.StatusBadRequest, "local_username required")
+		return
+	}
+	local := strings.TrimSpace(req.LocalUsername)
+	_, err = a.DB.Exec(r.Context(), `
+		DELETE FROM device_user_bindings WHERE device_id=$1 AND lower(local_username)=lower($2)`,
+		deviceID, local)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_, _ = a.DB.Exec(r.Context(), `
+		INSERT INTO audit_events(actor, action, object, source_ip, result, detail)
+		VALUES($1,'device.unbind_user',$2,$3,'ok',$4)`,
+		ac.Email, deviceID.String(), clientIP(r),
+		mustJSON(map[string]any{"local_username": local}))
+	a.handleGetDeviceID(w, r, id)
 }
 
 func (a *App) handlePatchDevice(w http.ResponseWriter, r *http.Request, ac *adminCtx) {

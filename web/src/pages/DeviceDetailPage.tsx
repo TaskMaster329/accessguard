@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError } from '../api/api';
-import type { Device, EnrollmentTokenResponse } from '../api/types';
+import type { Device, EnrollmentTokenResponse, User } from '../api/types';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { PageHeader } from '../components/PageHeader';
 import { StatusBadge } from '../components/StatusBadge';
@@ -12,6 +12,8 @@ export function DeviceDetailPage() {
   const navigate = useNavigate();
   const { t } = useI18n();
   const [device, setDevice] = useState<Device | null>(null);
+  const [agUsers, setAgUsers] = useState<User[]>([]);
+  const [bindDraft, setBindDraft] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [token, setToken] = useState<EnrollmentTokenResponse | null>(null);
   const [copied, setCopied] = useState(false);
@@ -21,7 +23,12 @@ export function DeviceDetailPage() {
     if (!id) return;
     setError(null);
     try {
-      setDevice(await api.devices.get(id));
+      const [dev, users] = await Promise.all([
+        api.devices.get(id),
+        api.users.list({ status: 'active' }),
+      ]);
+      setDevice(dev);
+      setAgUsers(users.items || []);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t.errors.network);
     }
@@ -80,6 +87,40 @@ export function DeviceDetailPage() {
     } finally {
       setSaving(false);
     }
+  }
+
+  async function bindLocal(localUsername: string) {
+    if (!id) return;
+    const userId = bindDraft[localUsername];
+    if (!userId) return;
+    setSaving(true);
+    setError(null);
+    try {
+      setDevice(await api.devices.bindUser(id, localUsername, userId));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t.errors.network);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function unbindLocal(localUsername: string) {
+    if (!id) return;
+    setSaving(true);
+    setError(null);
+    try {
+      setDevice(await api.devices.unbindUser(id, localUsername));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t.errors.network);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function userLabel(u: User) {
+    const tg = u.telegram_chat_id ? `TG:${u.telegram_chat_id}` : 'no TG';
+    const login = u.domain ? `${u.username}@${u.domain}` : u.username;
+    return `${login} · ${tg}`;
   }
 
   const installCmd =
@@ -250,34 +291,80 @@ export function DeviceDetailPage() {
           </div>
 
           <div className="card">
-            <h3>{t.devices.boundUsers}</h3>
-            {(device.bound_users || []).length === 0 ? (
-              <p className="muted">—</p>
+            <h3>{t.devices.hostUsers}</h3>
+            <p className="muted" style={{ marginTop: 0 }}>
+              {t.devices.hostUsersHint}
+            </p>
+            {(device.host_users || []).length === 0 ? (
+              <p className="muted">{t.devices.noHostUsers}</p>
             ) : (
               <div className="table-wrap">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>login</th>
-                      <th>name</th>
-                      <th>telegram</th>
-                      <th>status</th>
+                      <th>host login</th>
+                      <th>uid</th>
+                      <th>{t.devices.bindTo}</th>
+                      <th />
                     </tr>
                   </thead>
                   <tbody>
-                    {(device.bound_users || []).map((u) => (
-                      <tr key={u.id}>
-                        <td>
-                          {u.username}
-                          {u.domain ? <span className="muted"> @{u.domain}</span> : null}
-                        </td>
-                        <td>{u.display_name || '—'}</td>
-                        <td className="mono">{u.telegram_chat_id || '—'}</td>
-                        <td>
-                          <StatusBadge status={u.status} />
-                        </td>
-                      </tr>
-                    ))}
+                    {(device.host_users || []).map((h) => {
+                      const selected =
+                        bindDraft[h.local_username] ?? h.bound_user?.id ?? '';
+                      return (
+                        <tr key={h.local_username}>
+                          <td className="mono">{h.local_username}</td>
+                          <td className="mono">{h.uid ?? '—'}</td>
+                          <td>
+                            <select
+                              className="input"
+                              value={selected}
+                              onChange={(e) =>
+                                setBindDraft((prev) => ({
+                                  ...prev,
+                                  [h.local_username]: e.target.value,
+                                }))
+                              }
+                            >
+                              <option value="">—</option>
+                              {agUsers.map((u) => (
+                                <option key={u.id} value={u.id}>
+                                  {userLabel(u)}
+                                </option>
+                              ))}
+                            </select>
+                            {h.bound_user?.telegram_chat_id ? (
+                              <div className="muted mono" style={{ marginTop: '0.25rem' }}>
+                                TG {h.bound_user.telegram_chat_id}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td>
+                            <div className="inline-actions">
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                disabled={saving || !selected}
+                                onClick={() => void bindLocal(h.local_username)}
+                              >
+                                {t.devices.bind}
+                              </button>
+                              {h.bound_user ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-secondary"
+                                  disabled={saving}
+                                  onClick={() => void unbindLocal(h.local_username)}
+                                >
+                                  {t.devices.unbind}
+                                </button>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

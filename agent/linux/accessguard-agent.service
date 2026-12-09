@@ -13,7 +13,7 @@ User=root
 # Socket + state
 RuntimeDirectory=accessguard
 RuntimeDirectoryMode=0750
-ReadWritePaths=/etc/accessguard
+ReadWritePaths=/etc/accessguard /usr/local/bin
 # Optional Break-Glass username (override via drop-in):
 # Environment=ACCESSGUARD_BREAKGLASS_USER=ag-breakglass
 NoNewPrivileges=true

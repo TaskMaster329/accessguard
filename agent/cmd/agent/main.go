@@ -33,7 +33,7 @@ func main() {
 	}
 	cfg.ConfigPath = *cfgPath
 	if cfg.AgentVersion == "" {
-		cfg.AgentVersion = "0.1.15"
+		cfg.AgentVersion = "0.1.16"
 	}
 	if cfg.OSFamily == "" {
 		if runtime.GOOS == "windows" {
@@ -103,7 +103,8 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	go heartbeatLoop(ctx, client, bg)
+	restartCh := make(chan struct{}, 1)
+	go heartbeatLoop(ctx, client, bg, restartCh)
 	ln, err := listenIPC()
 	if err != nil {
 		log.Fatal(err)
@@ -126,17 +127,57 @@ func main() {
 		}
 	}()
 
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case <-restartCh:
+		log.Printf("exiting for binary update restart")
+		os.Exit(0)
+	}
 }
 
-func heartbeatLoop(ctx context.Context, client *agentcore.Client, bg *agentcore.BreakGlassStore) {
+func heartbeatLoop(ctx context.Context, client *agentcore.Client, bg *agentcore.BreakGlassStore, restartCh chan<- struct{}) {
+	tick := 0
 	run := func() {
-		if err := client.Heartbeat(ctx); err != nil {
+		hb, err := client.Heartbeat(ctx)
+		if err != nil {
 			log.Printf("heartbeat: %v", err)
+		} else {
+			for _, cmd := range hb.Commands {
+				switch cmd.Command {
+				case "update":
+					ver := agentcore.CommandVersion(cmd.Payload)
+					if err := client.MaybeApplyUpdate(ctx, ver); err != nil {
+						if err == agentcore.ErrRestartNeeded {
+							select {
+							case restartCh <- struct{}{}:
+							default:
+							}
+							return
+						}
+						log.Printf("update command: %v", err)
+					}
+				default:
+					log.Printf("unknown device command: %s", cmd.Command)
+				}
+			}
 		}
 		if events, err := bg.Pending(); err == nil && len(events) > 0 {
 			if acked, err := client.SyncBreakGlass(ctx, events); err == nil {
 				_ = bg.Ack(acked)
+			}
+		}
+		// Periodic self-check for published releases (every ~10 min).
+		tick++
+		if tick%10 == 0 {
+			if err := client.MaybeApplyUpdate(ctx, ""); err != nil {
+				if err == agentcore.ErrRestartNeeded {
+					select {
+					case restartCh <- struct{}{}:
+					default:
+					}
+				} else {
+					log.Printf("update check: %v", err)
+				}
 			}
 		}
 	}

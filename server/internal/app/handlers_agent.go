@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/accessguard/accessguard/server/internal/crypto"
@@ -147,12 +149,18 @@ func (a *App) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		AgentVersion string `json:"agent_version"`
 		Status       string `json:"status"`
+		LocalUsers   []string `json:"local_users"`
+		HostUsers    []struct {
+			Username string `json:"username"`
+			UID      *int   `json:"uid"`
+		} `json:"host_users"`
 	}
 	_ = decodeJSON(r, &req)
 	_, _ = a.DB.Exec(r.Context(), `
 		UPDATE devices SET last_seen_at=now(), agent_version=COALESCE(NULLIF($2,''), agent_version),
 			status=CASE WHEN status='approved' THEN status ELSE status END, updated_at=now()
 		WHERE id=$1`, dev.ID, req.AgentVersion)
+	a.syncDeviceHostUsers(r.Context(), dev.ID, req.LocalUsers, req.HostUsers)
 	// pull pending commands
 	rows, _ := a.DB.Query(r.Context(), `
 		SELECT id::text, command, payload FROM device_commands WHERE device_id=$1 AND status='pending' ORDER BY created_at LIMIT 20`, dev.ID)
@@ -170,6 +178,61 @@ func (a *App) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "device_status": dev.Status, "commands": cmds})
+}
+
+func (a *App) syncDeviceHostUsers(ctx context.Context, deviceID uuid.UUID, localUsers []string, hostUsers []struct {
+	Username string `json:"username"`
+	UID      *int   `json:"uid"`
+}) {
+	type row struct {
+		name string
+		uid  *int
+	}
+	seen := map[string]row{}
+	for _, u := range hostUsers {
+		name := strings.TrimSpace(u.Username)
+		if name == "" {
+			continue
+		}
+		key := strings.ToLower(name)
+		seen[key] = row{name: name, uid: u.UID}
+	}
+	for _, name := range localUsers {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		key := strings.ToLower(name)
+		if _, ok := seen[key]; !ok {
+			seen[key] = row{name: name}
+		}
+	}
+	if len(seen) == 0 {
+		return
+	}
+	names := make([]string, 0, len(seen))
+	for _, r := range seen {
+		names = append(names, r.name)
+		_, _ = a.DB.Exec(ctx, `
+			INSERT INTO device_host_users(device_id, local_username, uid, reported_at)
+			VALUES($1,$2,$3,now())
+			ON CONFLICT (device_id, local_username) DO UPDATE
+			SET uid=COALESCE(EXCLUDED.uid, device_host_users.uid), reported_at=now()`,
+			deviceID, r.name, r.uid)
+	}
+	// Drop stale host users that disappeared (keep bindings — admin can rebind).
+	_, _ = a.DB.Exec(ctx, `
+		DELETE FROM device_host_users
+		WHERE device_id=$1 AND NOT (lower(local_username) = ANY($2::text[]))`,
+		deviceID, lowerStrings(names))
+}
+
+func lowerStrings(in []string) []string {
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = strings.ToLower(s)
+	}
+	return out
 }
 
 func (a *App) handleAgentCreateApproval(w http.ResponseWriter, r *http.Request) {
@@ -303,17 +366,30 @@ func (a *App) handleAgentUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	var osFamily string
 	_ = a.DB.QueryRow(r.Context(), `SELECT os_family FROM devices WHERE id=$1`, dev.ID).Scan(&osFamily)
+	current := r.URL.Query().Get("current")
+	want := r.URL.Query().Get("want")
 	var ver, sum, sig, minS, path string
-	err = a.DB.QueryRow(r.Context(), `
-		SELECT version, checksum_sha256, signature_b64, min_server, file_path
-		FROM agent_releases WHERE os_family=$1 AND channel='stable'
-		ORDER BY created_at DESC LIMIT 1`, osFamily).Scan(&ver, &sum, &sig, &minS, &path)
+	if want != "" {
+		err = a.DB.QueryRow(r.Context(), `
+			SELECT version, checksum_sha256, signature_b64, min_server, file_path
+			FROM agent_releases WHERE os_family=$1 AND version=$2
+			ORDER BY created_at DESC LIMIT 1`, osFamily, want).Scan(&ver, &sum, &sig, &minS, &path)
+	} else {
+		err = a.DB.QueryRow(r.Context(), `
+			SELECT version, checksum_sha256, signature_b64, min_server, file_path
+			FROM agent_releases WHERE os_family=$1 AND channel='stable'
+			ORDER BY created_at DESC LIMIT 1`, osFamily).Scan(&ver, &sum, &sig, &minS, &path)
+	}
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"update_available": false})
 		return
 	}
+	available := want != "" || (current != "" && current != ver) || current == "" || current == "__force__"
+	if current != "" && current != "__force__" && current == ver && want == "" {
+		available = false
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"update_available": true,
+		"update_available": available,
 		"version":          ver,
 		"checksum_sha256":  sum,
 		"signature_b64":    sig,
@@ -322,14 +398,18 @@ func (a *App) handleAgentUpdateCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleAgentUpdateDownload(w http.ResponseWriter, r *http.Request) {
-	if _, err := a.withDevice(r); err != nil {
+	dev, err := a.withDevice(r)
+	if err != nil {
 		writeErr(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
 	version := r.PathValue("version")
+	var osFamily string
+	_ = a.DB.QueryRow(r.Context(), `SELECT os_family FROM devices WHERE id=$1`, dev.ID).Scan(&osFamily)
 	var path, sum string
-	err := a.DB.QueryRow(r.Context(), `
-		SELECT file_path, checksum_sha256 FROM agent_releases WHERE version=$1`, version).Scan(&path, &sum)
+	err = a.DB.QueryRow(r.Context(), `
+		SELECT file_path, checksum_sha256 FROM agent_releases WHERE version=$1 AND os_family=$2`,
+		version, osFamily).Scan(&path, &sum)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "not found")
 		return

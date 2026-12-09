@@ -26,12 +26,13 @@ sudo chown -R 65534:65534 /opt/accessguard/data /opt/accessguard/backups
 sudo chmod 0775 /opt/accessguard/data /opt/accessguard/backups
 ```
 
-## Agent packages
+## Agent packages (server-side rollout)
 
-1. Build agent binaries for windows/linux.
-2. Compute SHA-256 and sign (ed25519).
-3. Place under `DATA_DIR/updates/` and register in `agent_releases`.
-4. Agents: check → download from server → verify → install → heartbeat report.
+1. On AccessGuard host: `scripts/publish-agent-release.sh <version> linux|windows`
+2. UI → Updates → fleet table → **Update outdated** (queues `device_commands.update`)
+3. Agent heartbeat: download → SHA-256 verify → replace binary → exit → systemd restart
+
+See [agent-ops.md](agent-ops.md).
 
 ## Compatibility
 

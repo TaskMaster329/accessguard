@@ -127,12 +127,38 @@ func (c *Client) RequestApproval(ctx context.Context, sessionID, authType, sourc
 	return ApprovalResult{ID: created.ID, Status: "TIMEOUT"}, nil
 }
 
-func (c *Client) Heartbeat(ctx context.Context) error {
-	var resp map[string]any
-	return c.do(ctx, http.MethodPost, "/api/v1/agent/heartbeat", map[string]string{
+type DeviceCommand struct {
+	ID      string `json:"id"`
+	Command string `json:"command"`
+	Payload any    `json:"payload"`
+}
+
+type HeartbeatResult struct {
+	Status       string          `json:"status"`
+	DeviceStatus string          `json:"device_status"`
+	Commands     []DeviceCommand `json:"commands"`
+}
+
+func (c *Client) Heartbeat(ctx context.Context) (HeartbeatResult, error) {
+	users := ListLocalLogins()
+	names := make([]string, 0, len(users))
+	payloadUsers := make([]map[string]any, 0, len(users))
+	for _, u := range users {
+		names = append(names, u.Username)
+		row := map[string]any{"username": u.Username}
+		if u.UID != nil {
+			row["uid"] = *u.UID
+		}
+		payloadUsers = append(payloadUsers, row)
+	}
+	var resp HeartbeatResult
+	err := c.do(ctx, http.MethodPost, "/api/v1/agent/heartbeat", map[string]any{
 		"agent_version": c.Cfg.AgentVersion,
 		"status":        "ok",
+		"local_users":   names,
+		"host_users":    payloadUsers,
 	}, &resp, true)
+	return resp, err
 }
 
 func (c *Client) SyncBreakGlass(ctx context.Context, events []map[string]any) ([]string, error) {
@@ -145,8 +171,24 @@ func (c *Client) SyncBreakGlass(ctx context.Context, events []map[string]any) ([
 
 func (c *Client) CheckUpdate(ctx context.Context) (map[string]any, error) {
 	var resp map[string]any
-	err := c.do(ctx, http.MethodGet, "/api/v1/agent/updates/check", nil, &resp, true)
+	path := "/api/v1/agent/updates/check?current=" + url.QueryEscape(c.Cfg.AgentVersion)
+	err := c.do(ctx, http.MethodGet, path, nil, &resp, true)
 	return resp, err
+}
+
+// FetchReleaseMeta returns checksum for a specific version (used by forced update).
+func (c *Client) FetchReleaseMeta(ctx context.Context, version string) (checksum string, err error) {
+	var resp map[string]any
+	path := "/api/v1/agent/updates/check?current=__force__&want=" + url.QueryEscape(version)
+	if err := c.do(ctx, http.MethodGet, path, nil, &resp, true); err != nil {
+		return "", err
+	}
+	sum, _ := resp["checksum_sha256"].(string)
+	ver, _ := resp["version"].(string)
+	if sum == "" || (version != "" && ver != "" && ver != version) {
+		return "", fmt.Errorf("release meta missing for %s", version)
+	}
+	return sum, nil
 }
 
 func (c *Client) DownloadUpdate(ctx context.Context, version, dest string, expectSHA string) error {

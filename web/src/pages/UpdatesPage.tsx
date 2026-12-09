@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, ApiError } from '../api/api';
-import type { AgentRelease, ServerUpdateStatus, UpdateProgressStep } from '../api/types';
+import type { AgentFleetRow, AgentRelease, ServerUpdateStatus, UpdateProgressStep } from '../api/types';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { PageHeader } from '../components/PageHeader';
+import { StatusBadge } from '../components/StatusBadge';
 import { useI18n } from '../i18n/I18nContext';
+import { Link } from 'react-router-dom';
 
 const FALLBACK_STEPS: UpdateProgressStep[] = [
   { id: 'queued', title: 'Очередь', desc: 'Маркер update.requested, ждём systemd' },
@@ -39,17 +41,24 @@ function phaseIndex(phase: string | undefined, steps: UpdateProgressStep[]): num
 export function UpdatesPage() {
   const { t } = useI18n();
   const [items, setItems] = useState<AgentRelease[]>([]);
+  const [fleet, setFleet] = useState<AgentFleetRow[]>([]);
   const [server, setServer] = useState<ServerUpdateStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [rolloutMsg, setRolloutMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [rels, st] = await Promise.all([api.updates.list(), api.updates.serverStatus()]);
+      const [rels, st, fl] = await Promise.all([
+        api.updates.list(),
+        api.updates.serverStatus(),
+        api.updates.fleet(),
+      ]);
       setItems(rels.items);
       setServer(st);
+      setFleet(fl.items);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t.errors.network);
     } finally {
@@ -84,6 +93,21 @@ export function UpdatesPage() {
       if (hard) await api.updates.serverApplyHard();
       else await api.updates.serverApply();
       setServer(await api.updates.serverStatus());
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t.errors.network);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function rollout(deviceId?: string) {
+    setBusy(true);
+    setError(null);
+    setRolloutMsg(null);
+    try {
+      const res = await api.updates.rollout(deviceId ? { device_id: deviceId } : {});
+      setRolloutMsg(`${t.updates.rolloutOk}: ${res.queued}`);
+      await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t.errors.network);
     } finally {
@@ -214,6 +238,76 @@ export function UpdatesPage() {
             </div>
           </>
         ) : null}
+      </div>
+
+      <div className="card" style={{ marginBottom: '1rem' }}>
+        <div className="dash-panel-head">
+          <h2 style={{ margin: 0 }}>{t.updates.fleetTitle}</h2>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={busy}
+            onClick={() => void rollout()}
+          >
+            {t.updates.rollout}
+          </button>
+        </div>
+        {rolloutMsg ? <p className="muted">{rolloutMsg}</p> : null}
+        <p className="muted">{t.updates.publishHint}</p>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>{t.devices.name}</th>
+                <th>{t.updates.os}</th>
+                <th>{t.updates.current}</th>
+                <th>{t.updates.latest}</th>
+                <th>{t.common.status}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {fleet.map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <Link to={`/devices/${row.id}`}>{row.name}</Link>
+                    <div className="muted mono">{row.hostname}</div>
+                  </td>
+                  <td>{row.os_family || '—'}</td>
+                  <td className="mono">{row.agent_version || '—'}</td>
+                  <td className="mono">
+                    {row.latest_version || '—'}{' '}
+                    {row.outdated ? (
+                      <span className="badge badge-offline">{t.updates.outdated}</span>
+                    ) : row.latest_version ? (
+                      <span className="badge badge-active">{t.updates.upToDate}</span>
+                    ) : null}
+                  </td>
+                  <td>
+                    <StatusBadge status={row.status} />{' '}
+                    {row.online ? (
+                      <span className="badge badge-active">{t.devices.online}</span>
+                    ) : (
+                      <span className="badge badge-offline">{t.devices.offline}</span>
+                    )}
+                  </td>
+                  <td>
+                    {row.outdated ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-secondary"
+                        disabled={busy}
+                        onClick={() => void rollout(row.id)}
+                      >
+                        {t.updates.rolloutOne}
+                      </button>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div className="card">

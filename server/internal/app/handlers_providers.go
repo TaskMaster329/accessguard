@@ -3,6 +3,8 @@ package app
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -428,4 +430,179 @@ func (a *App) handleListReleases(w http.ResponseWriter, r *http.Request, _ *admi
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func (a *App) handleCreateAgentRelease(w http.ResponseWriter, r *http.Request, ac *adminCtx) {
+	var req struct {
+		Version        string `json:"version"`
+		OSFamily       string `json:"os_family"`
+		ChecksumSHA256 string `json:"checksum_sha256"`
+		SignatureB64   string `json:"signature_b64"`
+		MinServer      string `json:"min_server"`
+		Channel        string `json:"channel"`
+		FilePath       string `json:"file_path"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.Version == "" || req.ChecksumSHA256 == "" || req.FilePath == "" {
+		writeErr(w, http.StatusBadRequest, "version, checksum_sha256, file_path required")
+		return
+	}
+	if req.OSFamily != "linux" && req.OSFamily != "windows" {
+		writeErr(w, http.StatusBadRequest, "os_family must be linux|windows")
+		return
+	}
+	if req.Channel == "" {
+		req.Channel = "stable"
+	}
+	if req.MinServer == "" {
+		req.MinServer = "0.1.0"
+	}
+	if req.SignatureB64 == "" {
+		req.SignatureB64 = "unsigned"
+	}
+	full := req.FilePath
+	if !filepath.IsAbs(full) {
+		full = filepath.Join(a.Cfg.DataDir, "updates", req.FilePath)
+	}
+	if _, err := os.Stat(full); err != nil {
+		writeErr(w, http.StatusBadRequest, "package file missing on server: "+full)
+		return
+	}
+	_, _ = a.DB.Exec(r.Context(), `
+		DELETE FROM agent_releases WHERE version=$1 AND os_family=$2`, req.Version, req.OSFamily)
+	_, err := a.DB.Exec(r.Context(), `
+		INSERT INTO agent_releases(version, os_family, checksum_sha256, signature_b64, min_server, channel, file_path)
+		VALUES($1,$2,$3,$4,$5,$6,$7)`,
+		req.Version, req.OSFamily, req.ChecksumSHA256, req.SignatureB64, req.MinServer, req.Channel, req.FilePath)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_, _ = a.DB.Exec(r.Context(), `
+		INSERT INTO audit_events(actor, action, object, source_ip, result, detail)
+		VALUES($1,'agent_release.publish',$2,$3,'ok',$4)`,
+		ac.Email, req.Version, clientIP(r), mustJSON(map[string]any{
+			"os_family": req.OSFamily, "file_path": req.FilePath, "channel": req.Channel,
+		}))
+	a.handleListReleases(w, r, ac)
+}
+
+func (a *App) handleAgentFleet(w http.ResponseWriter, r *http.Request, _ *adminCtx) {
+	rows, err := a.DB.Query(r.Context(), `
+		SELECT id::text, name, hostname, os_family, status, coalesce(agent_version,''), last_seen_at
+		FROM devices
+		WHERE status IN ('approved','pending','offline')
+		ORDER BY os_family, name`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	items := make([]map[string]any, 0)
+	for rows.Next() {
+		var id, name, host, os, status, ver string
+		var last *time.Time
+		_ = rows.Scan(&id, &name, &host, &os, &status, &ver, &last)
+		latest := ""
+		_ = a.DB.QueryRow(r.Context(), `
+			SELECT version FROM agent_releases WHERE os_family=$1 AND channel='stable'
+			ORDER BY created_at DESC LIMIT 1`, os).Scan(&latest)
+		outdated := latest != "" && ver != "" && ver != latest
+		online := last != nil && status == "approved" && time.Since(*last) < 10*time.Minute
+		items = append(items, map[string]any{
+			"id": id, "name": name, "hostname": host, "os_family": os, "status": status,
+			"agent_version": ver, "latest_version": latest, "outdated": outdated,
+			"online": online, "last_seen_at": last,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func (a *App) handleAgentUpdateRollout(w http.ResponseWriter, r *http.Request, ac *adminCtx) {
+	var req struct {
+		OSFamily string `json:"os_family"`
+		Version  string `json:"version"`
+		DeviceID string `json:"device_id"`
+	}
+	_ = decodeJSON(r, &req)
+	osFilter := req.OSFamily
+	target := req.Version
+
+	type targetDev struct {
+		ID       uuid.UUID
+		OSFamily string
+	}
+	devs := []targetDev{}
+	if req.DeviceID != "" {
+		id, err := uuid.Parse(req.DeviceID)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "bad device_id")
+			return
+		}
+		var osFam, ver string
+		err = a.DB.QueryRow(r.Context(), `
+			SELECT os_family, coalesce(agent_version,'') FROM devices WHERE id=$1 AND status='approved'`, id).
+			Scan(&osFam, &ver)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "device not found")
+			return
+		}
+		devs = append(devs, targetDev{ID: id, OSFamily: osFam})
+		if target == "" {
+			_ = a.DB.QueryRow(r.Context(), `
+				SELECT version FROM agent_releases WHERE os_family=$1 AND channel='stable'
+				ORDER BY created_at DESC LIMIT 1`, osFam).Scan(&target)
+		}
+	} else {
+		q := `SELECT id, os_family, coalesce(agent_version,'') FROM devices WHERE status='approved'`
+		args := []any{}
+		if osFilter != "" {
+			q += ` AND os_family=$1`
+			args = append(args, osFilter)
+		}
+		rows, err := a.DB.Query(r.Context(), q, args...)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id uuid.UUID
+			var osFam, ver string
+			_ = rows.Scan(&id, &osFam, &ver)
+			latest := target
+			if latest == "" {
+				_ = a.DB.QueryRow(r.Context(), `
+					SELECT version FROM agent_releases WHERE os_family=$1 AND channel='stable'
+					ORDER BY created_at DESC LIMIT 1`, osFam).Scan(&latest)
+			}
+			if latest == "" || ver == latest {
+				continue
+			}
+			devs = append(devs, targetDev{ID: id, OSFamily: osFam})
+		}
+	}
+	queued := 0
+	for _, d := range devs {
+		ver := target
+		if ver == "" {
+			_ = a.DB.QueryRow(r.Context(), `
+				SELECT version FROM agent_releases WHERE os_family=$1 AND channel='stable'
+				ORDER BY created_at DESC LIMIT 1`, d.OSFamily).Scan(&ver)
+		}
+		if ver == "" {
+			continue
+		}
+		_, err := a.DB.Exec(r.Context(), `
+			INSERT INTO device_commands(device_id, command, payload, status)
+			VALUES($1,'update',$2::jsonb,'pending')`,
+			d.ID, mustJSON(map[string]any{"version": ver}))
+		if err == nil {
+			queued++
+		}
+	}
+	_, _ = a.DB.Exec(r.Context(), `
+		INSERT INTO audit_events(actor, action, object, source_ip, result, detail)
+		VALUES($1,'agent_update.rollout','fleet',$2,'ok',$3)`,
+		ac.Email, clientIP(r), mustJSON(map[string]any{"queued": queued, "os_family": osFilter, "version": target}))
+	writeJSON(w, http.StatusOK, map[string]any{"queued": queued, "version": target})
 }

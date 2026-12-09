@@ -152,6 +152,7 @@ export function DevicesPage() {
                 <th>{t.devices.hostname}</th>
                 <th>{t.common.status}</th>
                 <th>{t.devices.os}</th>
+                <th>{t.devices.agentVersion}</th>
                 <th>{t.devices.lastSeen}</th>
                 <th />
               </tr>
@@ -165,6 +166,7 @@ export function DevicesPage() {
                     <StatusBadge status={d.status} />
                   </td>
                   <td>{d.os_family || '—'}</td>
+                  <td className="mono">{d.agent_version || '—'}</td>
                   <td>{d.last_seen_at ? new Date(d.last_seen_at).toLocaleString() : '—'}</td>
                   <td>
                     <div className="inline-actions">

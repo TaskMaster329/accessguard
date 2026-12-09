@@ -70,7 +70,8 @@ sudo /usr/local/bin/accessguard-agent -config /etc/accessguard/agent.json \
   -test-login -username "$USER" -auth-type linux_ssh
 ```
 
-4. Проверить **новый** SSH (текущую сессию не закрывать!)
+4. В Device → **Пользователи хоста**: привязать локальный login (и root) к AccessGuard user с Telegram
+5. Проверить **новый** SSH (текущую сессию не закрывать!)
 
 ---
 
@@ -103,7 +104,7 @@ sudo tee /etc/accessguard/agent.json >/dev/null <<'EOF'
   "device_id": "",
   "device_token": "",
   "state_dir": "/etc/accessguard",
-  "agent_version": "0.1.15",
+  "agent_version": "0.1.16",
   "os_family": "linux",
   "insecure_tls": true
 }

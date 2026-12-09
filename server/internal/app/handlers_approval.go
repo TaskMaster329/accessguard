@@ -143,11 +143,21 @@ func (a *App) CreateApproval(ctx context.Context, deviceID uuid.UUID, sessionID,
 
 	var userID *uuid.UUID
 	var uid uuid.UUID
+	// Prefer explicit device binding: local OS user → AccessGuard user (Telegram).
 	err := a.DB.QueryRow(ctx, `
-		SELECT id FROM users WHERE lower(username)=lower($1) AND lower(domain)=lower($2) AND status='active' LIMIT 1`,
-		username, domain).Scan(&uid)
+		SELECT b.user_id FROM device_user_bindings b
+		JOIN users u ON u.id=b.user_id
+		WHERE b.device_id=$1 AND lower(b.local_username)=lower($2) AND u.status='active'
+		LIMIT 1`, deviceID, username).Scan(&uid)
 	if err == nil {
 		userID = &uid
+	} else {
+		err = a.DB.QueryRow(ctx, `
+			SELECT id FROM users WHERE lower(username)=lower($1) AND lower(domain)=lower($2) AND status='active' LIMIT 1`,
+			username, domain).Scan(&uid)
+		if err == nil {
+			userID = &uid
+		}
 	}
 
 	var policyID uuid.UUID

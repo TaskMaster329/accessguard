@@ -123,7 +123,9 @@ export interface Device {
     approvals_denied_24h: number;
   };
   recent_approvals?: DeviceApprovalRow[];
+  host_users?: DeviceHostUser[];
   bound_users?: {
+    local_username?: string;
     id: string;
     username: string;
     domain: string;
@@ -131,6 +133,20 @@ export interface Device {
     status: string;
     telegram_chat_id?: string;
   }[];
+}
+
+export interface DeviceHostUser {
+  local_username: string;
+  uid?: number | null;
+  reported_at?: string;
+  bound_user?: {
+    id: string;
+    username: string;
+    domain: string;
+    display_name: string;
+    telegram_chat_id?: string;
+    status: string;
+  } | null;
 }
 
 export interface EnrollmentTokenResponse {
@@ -289,7 +305,21 @@ export interface AgentRelease {
   checksum_sha256: string;
   channel: string;
   min_server: string;
+  file_path?: string;
   created_at: string;
+}
+
+export interface AgentFleetRow {
+  id: string;
+  name: string;
+  hostname: string;
+  os_family: string;
+  status: string;
+  agent_version: string;
+  latest_version: string;
+  outdated: boolean;
+  online: boolean;
+  last_seen_at?: string | null;
 }
 
 export interface UpdateProgressStep {
