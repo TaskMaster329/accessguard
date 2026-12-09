@@ -537,10 +537,15 @@ func (a *App) handleCreateAgentRelease(w http.ResponseWriter, r *http.Request, a
 }
 
 func (a *App) handleAgentFleet(w http.ResponseWriter, r *http.Request, _ *adminCtx) {
+	// Only devices that actually ran the host agent (enroll/heartbeat), not UI draft rows.
 	rows, err := a.DB.Query(r.Context(), `
 		SELECT id::text, name, hostname, os_family, status, coalesce(agent_version,''), last_seen_at
 		FROM devices
 		WHERE status IN ('approved','pending','offline')
+		  AND (
+		    last_seen_at IS NOT NULL
+		    OR coalesce(cert_fingerprint,'') <> ''
+		  )
 		ORDER BY os_family, name`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
