@@ -50,29 +50,29 @@ func (s *IPCServer) HandleConn(conn net.Conn) {
 		}
 		_ = enc.Encode(IPCResponse{Status: "OK"})
 	case "approve":
+		authType := req.AuthType
+		if authType == "" {
+			authType = "linux_local"
+		}
+		sourceIP := req.SourceIP
+		if sourceIP == "" {
+			sourceIP = "127.0.0.1"
+		}
 		if s.BreakGlassUser != "" && equalFold(req.Username, s.BreakGlassUser) {
-			_, _ = s.BreakGlass.Record(req.Username, req.AuthType, "BREAK_GLASS_LOGIN")
+			_, _ = s.BreakGlass.Record(req.Username, authType, "BREAK_GLASS_LOGIN")
 			_ = enc.Encode(IPCResponse{Status: "APPROVED", Message: "break-glass"})
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		session := uuid.NewString()
-		res, err := s.Client.RequestApproval(ctx, session, req.AuthType, req.SourceIP, req.Username, req.Domain)
+		res, err := s.Client.RequestApproval(ctx, session, authType, sourceIP, req.Username, req.Domain)
 		if err != nil {
 			_ = enc.Encode(IPCResponse{Status: "ERROR", Message: err.Error()})
 			return
 		}
 		// Fail closed: only APPROVED allows login
-		if res.Status != "APPROVED" {
-			if res.Status == "TIMEOUT" || res.Status == "ERROR" {
-				_ = enc.Encode(IPCResponse{Status: res.Status})
-				return
-			}
-			_ = enc.Encode(IPCResponse{Status: res.Status})
-			return
-		}
-		_ = enc.Encode(IPCResponse{Status: "APPROVED"})
+		_ = enc.Encode(IPCResponse{Status: res.Status})
 	default:
 		_ = enc.Encode(IPCResponse{Status: "ERROR", Message: "unknown action"})
 	}

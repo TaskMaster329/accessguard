@@ -63,7 +63,14 @@ sudo AG_SERVER_URL='https://accessguard.example.local' \
 
 1. В админке устройство → **Approve**
 2. `sudo systemctl status accessguard-agent`
-3. Проверить SSH (не отключая текущую сессию!)
+3. Проверка без SSH (создаёт approval на сервере):
+
+```bash
+sudo /usr/local/bin/accessguard-agent -config /etc/accessguard/agent.json \
+  -test-login -username "$USER" -auth-type linux_ssh
+```
+
+4. Проверить **новый** SSH (текущую сессию не закрывать!)
 
 ---
 
@@ -96,7 +103,7 @@ sudo tee /etc/accessguard/agent.json >/dev/null <<'EOF'
   "device_id": "",
   "device_token": "",
   "state_dir": "/etc/accessguard",
-  "agent_version": "0.1.0",
+  "agent_version": "0.1.15",
   "os_family": "linux",
   "insecure_tls": true
 }

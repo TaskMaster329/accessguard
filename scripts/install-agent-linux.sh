@@ -70,15 +70,18 @@ cat >"$CONFIG_FILE" <<EOF
   "device_id": "",
   "device_token": "",
   "state_dir": "${CONFIG_DIR}",
-  "agent_version": "0.1.0",
+  "agent_version": "0.1.15",
   "os_family": "linux",
   "insecure_tls": ${INSECURE}
 }
 EOF
 chmod 0600 "$CONFIG_FILE"
 
-echo "==> Enrolling device"
+echo "==> Enrolling device (one-shot)"
 "$AGENT_BIN" -config "$CONFIG_FILE" -enroll
+# -enroll must exit after writing device_id/device_token into config
+grep -q '"device_id": "' "$CONFIG_FILE" && grep -vq '"device_id": ""' "$CONFIG_FILE" \
+  || die "enroll did not persist device_id into ${CONFIG_FILE}"
 
 install -m 0644 "$AG_REPO_DIR/agent/linux/accessguard-agent.service" "$UNIT_DST"
 if [[ -n "$AG_BREAKGLASS_USER" ]]; then
@@ -139,8 +142,11 @@ fi
 
 echo
 echo "OK: agent installed and enrolled."
-echo "Next:"
-echo "  1) In Admin UI → Devices → Approve this device"
-echo "  2) systemctl status accessguard-agent"
-echo "  3) Test a NEW ssh session (keep current session open)"
+echo "Flow:"
+echo "  1) Admin UI → Devices → Approve this device"
+echo "  2) systemctl status accessguard-agent  (socket /var/run/accessguard/agent.sock)"
+echo "  3) Optional dry-run without SSH:"
+echo "       sudo $AGENT_BIN -config $CONFIG_FILE -test-login -username YOUR_USER -auth-type linux_ssh"
+echo "     → Approve in UI/Telegram within ~120s"
+echo "  4) Test a NEW ssh session (keep this session open)"
 echo "Config: ${CONFIG_FILE}"

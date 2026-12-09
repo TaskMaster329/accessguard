@@ -27,6 +27,8 @@ type Config struct {
 	AgentVersion    string `yaml:"agent_version" json:"agent_version"`
 	OSFamily        string `yaml:"os_family" json:"os_family"`
 	InsecureTLS     bool   `yaml:"insecure_tls" json:"insecure_tls"`
+	// ConfigPath is runtime-only (not persisted) — where agent.json was loaded from.
+	ConfigPath string `yaml:"-" json:"-"`
 }
 
 type Client struct {
@@ -72,7 +74,11 @@ func (c *Client) Enroll(ctx context.Context, hostname string) error {
 	c.Cfg.DeviceID = resp.DeviceID
 	c.Cfg.DeviceToken = resp.DeviceToken
 	c.Cfg.EnrollmentToken = ""
-	return SaveConfig(filepath.Join(c.Cfg.StateDir, "agent.json"), c.Cfg)
+	path := c.Cfg.ConfigPath
+	if path == "" {
+		path = filepath.Join(c.Cfg.StateDir, "agent.json")
+	}
+	return SaveConfig(path, c.Cfg)
 }
 
 type ApprovalResult struct {
@@ -94,6 +100,10 @@ func (c *Client) RequestApproval(ctx context.Context, sessionID, authType, sourc
 	}, &created, true)
 	if err != nil {
 		return ApprovalResult{Status: "ERROR"}, err
+	}
+	switch created.Status {
+	case "APPROVED", "DENIED", "EXPIRED", "CANCELLED":
+		return created, nil
 	}
 	deadline, ok := ctx.Deadline()
 	if !ok {

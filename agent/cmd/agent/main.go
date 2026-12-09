@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"os"
@@ -13,19 +14,26 @@ import (
 	"time"
 
 	"github.com/accessguard/accessguard/agent/internal/agentcore"
+	"github.com/google/uuid"
 )
 
 func main() {
 	cfgPath := flag.String("config", defaultConfigPath(), "path to agent.json")
-	enroll := flag.Bool("enroll", false, "run enrollment using enrollment_token in config")
+	enrollOnly := flag.Bool("enroll", false, "enroll once using enrollment_token and exit")
+	testLogin := flag.Bool("test-login", false, "simulate login approval request to server (requires approved device)")
+	testUser := flag.String("username", "", "username for -test-login")
+	testDomain := flag.String("domain", "", "domain for -test-login")
+	testAuth := flag.String("auth-type", defaultAuthType(), "auth_type for -test-login")
+	testIP := flag.String("source-ip", "127.0.0.1", "source_ip for -test-login")
 	flag.Parse()
 
 	cfg, err := agentcore.LoadConfig(*cfgPath)
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	cfg.ConfigPath = *cfgPath
 	if cfg.AgentVersion == "" {
-		cfg.AgentVersion = "0.1.0"
+		cfg.AgentVersion = "0.1.15"
 	}
 	if cfg.OSFamily == "" {
 		if runtime.GOOS == "windows" {
@@ -43,16 +51,46 @@ func main() {
 		log.Fatal(err)
 	}
 
-	if *enroll || (cfg.DeviceID == "" && cfg.EnrollmentToken != "") {
+	needEnroll := *enrollOnly || (cfg.DeviceID == "" && cfg.EnrollmentToken != "")
+	if needEnroll {
 		host, _ := os.Hostname()
 		if err := client.Enroll(context.Background(), host); err != nil {
 			log.Fatalf("enroll: %v", err)
 		}
-		log.Printf("enrolled device_id=%s", client.Cfg.DeviceID)
+		log.Printf("enrolled device_id=%s status=pending_until_admin_approve", client.Cfg.DeviceID)
+		if *enrollOnly {
+			return
+		}
 		cfg = client.Cfg
 	}
 	if cfg.DeviceID == "" || cfg.DeviceToken == "" {
-		log.Fatal("device not enrolled")
+		log.Fatal("device not enrolled — run with -enroll and enrollment_token in config")
+	}
+
+	if *testLogin {
+		user := *testUser
+		if user == "" {
+			user = os.Getenv("USER")
+			if user == "" {
+				user = os.Getenv("USERNAME")
+			}
+		}
+		if user == "" {
+			log.Fatal("-username required for -test-login")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		session := uuid.NewString()
+		log.Printf("requesting approval user=%s auth_type=%s session=%s", user, *testAuth, session)
+		res, err := client.RequestApproval(ctx, session, *testAuth, *testIP, user, *testDomain)
+		if err != nil {
+			log.Fatalf("approval error: %v (fail-closed)", err)
+		}
+		fmt.Printf("status=%s id=%s\n", res.Status, res.ID)
+		if res.Status != "APPROVED" {
+			os.Exit(2)
+		}
+		return
 	}
 
 	bg := agentcore.NewBreakGlassStore(cfg.StateDir)
@@ -71,7 +109,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer ln.Close()
-	log.Printf("AccessGuard agent listening on %s", ln.Addr())
+	log.Printf("AccessGuard agent listening ipc=%s device=%s", ln.Addr(), cfg.DeviceID)
 
 	go func() {
 		for {
@@ -92,6 +130,17 @@ func main() {
 }
 
 func heartbeatLoop(ctx context.Context, client *agentcore.Client, bg *agentcore.BreakGlassStore) {
+	run := func() {
+		if err := client.Heartbeat(ctx); err != nil {
+			log.Printf("heartbeat: %v", err)
+		}
+		if events, err := bg.Pending(); err == nil && len(events) > 0 {
+			if acked, err := client.SyncBreakGlass(ctx, events); err == nil {
+				_ = bg.Ack(acked)
+			}
+		}
+	}
+	run()
 	t := time.NewTicker(60 * time.Second)
 	defer t.Stop()
 	for {
@@ -99,12 +148,7 @@ func heartbeatLoop(ctx context.Context, client *agentcore.Client, bg *agentcore.
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			_ = client.Heartbeat(ctx)
-			if events, err := bg.Pending(); err == nil && len(events) > 0 {
-				if acked, err := client.SyncBreakGlass(ctx, events); err == nil {
-					_ = bg.Ack(acked)
-				}
-			}
+			run()
 		}
 	}
 }
@@ -116,9 +160,15 @@ func defaultConfigPath() string {
 	return "/etc/accessguard/agent.json"
 }
 
+func defaultAuthType() string {
+	if runtime.GOOS == "windows" {
+		return "windows_logon"
+	}
+	return "linux_ssh"
+}
+
 func listenIPC() (net.Listener, error) {
 	if runtime.GOOS == "windows" {
-		// TCP localhost loopback for CP IPC (named pipes can be added later)
 		return net.Listen("tcp", "127.0.0.1:27321")
 	}
 	path := "/var/run/accessguard/agent.sock"
