@@ -151,14 +151,12 @@ func (a *App) buildInstallCommands(ctx context.Context, osFamily, method, token 
 	case "linux":
 		// Install via .deb from GitHub Releases (no local go build).
 		if method == "server" {
+			// Use `sudo env KEY=val ...` so vars survive sudo env_reset.
 			out["one_liner"] = fmt.Sprintf(
-				"curl -fsSL '%s' -o /tmp/accessguard-agent.deb && sudo AG_DEB_FILE=/tmp/accessguard-agent.deb AG_VERSION='%s' AG_SERVER_URL='%s' AG_ENROLLMENT_TOKEN='%s' AG_INSECURE_TLS='%s' bash <(curl -fsSL %s/scripts/install-agent-linux.sh)",
-				debURL, agentVer, server, token, insecure, raw,
-			)
-			out["download_then_run"] = fmt.Sprintf(
-				"curl -fsSL '%s' -o /tmp/accessguard-agent.deb && curl -fsSL %s/scripts/install-agent-linux.sh -o /tmp/ag-install.sh && sudo AG_DEB_FILE=/tmp/accessguard-agent.deb AG_VERSION='%s' AG_SERVER_URL='%s' AG_ENROLLMENT_TOKEN='%s' AG_INSECURE_TLS='%s' bash /tmp/ag-install.sh",
+				"curl -fsSL '%s' -o /tmp/accessguard-agent.deb && curl -fsSL %s/scripts/install-agent-linux.sh -o /tmp/ag-install.sh && sudo env AG_DEB_FILE=/tmp/accessguard-agent.deb AG_VERSION='%s' AG_SERVER_URL='%s' AG_ENROLLMENT_TOKEN='%s' AG_INSECURE_TLS='%s' bash /tmp/ag-install.sh",
 				debURL, raw, agentVer, server, token, insecure,
 			)
+			out["download_then_run"] = out["one_liner"]
 			out["deb_url"] = debURL
 			out["dpkg_only"] = fmt.Sprintf(
 				"curl -fsSL '%s' -o /tmp/accessguard-agent.deb && sudo dpkg -i /tmp/accessguard-agent.deb",
@@ -166,8 +164,8 @@ func (a *App) buildInstallCommands(ctx context.Context, osFamily, method, token 
 			)
 		} else {
 			out["one_liner"] = fmt.Sprintf(
-				"curl -fsSL '%s' -o /tmp/accessguard-agent.deb && sudo AG_DEB_FILE=/tmp/accessguard-agent.deb AG_VERSION='%s' AG_SERVER_URL='https://YOUR_SERVER' AG_ENROLLMENT_TOKEN='%s' AG_INSECURE_TLS='%s' bash <(curl -fsSL %s/scripts/install-agent-linux.sh)",
-				debURL, agentVer, token, insecure, raw,
+				"curl -fsSL '%s' -o /tmp/accessguard-agent.deb && curl -fsSL %s/scripts/install-agent-linux.sh -o /tmp/ag-install.sh && sudo env AG_DEB_FILE=/tmp/accessguard-agent.deb AG_VERSION='%s' AG_SERVER_URL='https://YOUR_SERVER' AG_ENROLLMENT_TOKEN='%s' AG_INSECURE_TLS='%s' bash /tmp/ag-install.sh",
+				debURL, raw, agentVer, token, insecure,
 			)
 			out["enroll_only"] = fmt.Sprintf(
 				"sudo /usr/bin/accessguard-agent -config /etc/accessguard/agent.json -enroll\n# put token into agent.json enrollment_token first: %s",

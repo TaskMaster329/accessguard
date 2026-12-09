@@ -74,8 +74,16 @@ func (a *App) handleAgentEnroll(w http.ResponseWriter, r *http.Request) {
 		SELECT id, device_id, expires_at, consumed_at FROM device_enrollment_tokens
 		WHERE token_hash=$1 FOR UPDATE`, crypto.SHA256Hex(req.Token)).
 		Scan(&tokenID, &deviceID, &exp, &consumed)
-	if err != nil || consumed != nil || time.Now().After(exp) {
+	if err != nil {
 		writeErr(w, http.StatusForbidden, "invalid enrollment token")
+		return
+	}
+	if consumed != nil {
+		writeErr(w, http.StatusForbidden, "enrollment token already used")
+		return
+	}
+	if time.Now().After(exp) {
+		writeErr(w, http.StatusForbidden, "enrollment token expired")
 		return
 	}
 	var status string

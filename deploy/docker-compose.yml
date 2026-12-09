@@ -40,8 +40,8 @@ services:
       DATA_DIR: /data
       LISTEN_ADDR: ":8080"
     volumes:
+      # Host data/updates is the source of truth for publish-agent-release.sh
       - ../data:/data
-      - ag_updates:/data/updates
     depends_on:
       postgres:
         condition: service_healthy
@@ -75,7 +75,6 @@ services:
 
 volumes:
   ag_pg:
-  ag_updates:
 
 networks:
   accessguard:

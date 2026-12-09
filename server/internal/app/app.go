@@ -81,19 +81,8 @@ func (a *App) StartWorkers(ctx context.Context) {
 			}
 		}
 	}()
-	go func() {
-		t := time.NewTicker(20 * time.Second)
-		defer t.Stop()
-		a.pollTelegramProviders(ctx)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				a.pollTelegramProviders(ctx)
-			}
-		}
-	}()
+	// Long-poll Telegram so Approve/Deny callbacks are handled within ~1s, not every 20s.
+	go a.runTelegramLongPoll(ctx)
 }
 
 func (a *App) expireApprovals(ctx context.Context) {

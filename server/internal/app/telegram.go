@@ -239,28 +239,34 @@ func (a *App) routeTelegramCallback(token string, u telegramUpdate) {
 	case "aga":
 		// aga:A:<token> / aga:D:<token>
 		decision := "APPROVED"
-		label := "✅ APPROVED"
 		if parts[1] == "D" {
 			decision = "DENIED"
-			label = "❌ DENIED"
 		}
 		actionTok := parts[2]
-		ok := a.consumeTelegramActionToken(context.Background(), actionTok, decision)
-		if ok {
-			_ = answerTelegramCallback(token, cq.ID, label)
-			if cq.Message != nil {
-				_ = editTelegramMessage(token, chatID, cq.Message.MessageID, "AccessGuard: "+label)
+		final, note := a.consumeTelegramActionToken(context.Background(), actionTok, decision)
+		label := "✅ APPROVED"
+		if final == "DENIED" {
+			label = "❌ DENIED"
+		} else if final == "EXPIRED" {
+			label = "⌛ EXPIRED"
+		} else if final == "" {
+			label = "⚠️ " + note
+		}
+		_ = answerTelegramCallback(token, cq.ID, label)
+		if cq.Message != nil {
+			text := "AccessGuard: " + label
+			if note != "" && final == "" {
+				text = "AccessGuard: " + note
 			}
-		} else {
-			_ = answerTelegramCallback(token, cq.ID, "expired / already used")
-			if cq.Message != nil {
-				_ = editTelegramMessage(token, chatID, cq.Message.MessageID, "AccessGuard: token expired or already used")
-			}
+			_ = editTelegramMessage(token, chatID, cq.Message.MessageID, text)
 		}
 	}
 }
 
-func (a *App) consumeTelegramActionToken(ctx context.Context, rawToken, decision string) bool {
+// consumeTelegramActionToken applies an inline-button decision.
+// Returns final request status (APPROVED/DENIED/EXPIRED) on success / idempotent replay,
+// or empty status + short note on hard failure.
+func (a *App) consumeTelegramActionToken(ctx context.Context, rawToken, decision string) (finalStatus, note string) {
 	var requestID uuid.UUID
 	var tokenID uuid.UUID
 	var exp time.Time
@@ -270,19 +276,45 @@ func (a *App) consumeTelegramActionToken(ctx context.Context, rawToken, decision
 		FROM approval_action_tokens
 		WHERE token_hash=$1 AND decision=$2`, crypto.SHA256Hex(rawToken), decision).
 		Scan(&tokenID, &requestID, &exp, &consumed)
-	if err != nil || consumed != nil || time.Now().After(exp) {
-		return false
+	if err != nil {
+		return "", "invalid token"
+	}
+	statusOf := func() string {
+		var st string
+		_ = a.DB.QueryRow(ctx, `SELECT status FROM approval_requests WHERE id=$1`, requestID).Scan(&st)
+		return st
+	}
+	// Idempotent: button pressed again / update replay after restart.
+	if consumed != nil || time.Now().After(exp) {
+		st := statusOf()
+		switch st {
+		case "APPROVED", "DENIED", "EXPIRED":
+			return st, ""
+		}
+		if time.Now().After(exp) {
+			return "", "token expired"
+		}
+		return "", "token already used"
 	}
 	tag, err := a.DB.Exec(ctx, `
 		UPDATE approval_action_tokens SET consumed_at=now() WHERE id=$1 AND consumed_at IS NULL`, tokenID)
 	if err != nil || tag.RowsAffected() == 0 {
-		return false
+		st := statusOf()
+		if st == "APPROVED" || st == "DENIED" || st == "EXPIRED" {
+			return st, ""
+		}
+		return "", "token already used"
 	}
 	if err := a.Decide(ctx, requestID.String(), decision, "user", "telegram", "inline_button"); err != nil {
+		st := statusOf()
+		// Race with UI / second click: decision already applied — treat as success.
+		if st == "APPROVED" || st == "DENIED" || st == "EXPIRED" {
+			return st, ""
+		}
 		a.Log.Warn("telegram approve decide failed", "request_id", requestID.String(), "err", err)
-		return false
+		return "", "decide failed"
 	}
-	return true
+	return decision, ""
 }
 
 func isChatIDCommand(text string) bool {
@@ -319,8 +351,81 @@ func (a *App) pollTelegramProviders(ctx context.Context) {
 		if err != nil || token == "" {
 			continue
 		}
-		a.drainTelegramProvider(id, token, true)
+		// Short drain (timeout=0) — used as fallback / probe companion.
+		a.drainTelegramProvider(id, token, true, 0)
 	}
+}
+
+// runTelegramLongPoll blocks on getUpdates(timeout=25) so Approve/Deny feel instant.
+func (a *App) runTelegramLongPoll(ctx context.Context) {
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		rows, err := a.DB.Query(ctx, `
+			SELECT id::text, config_enc FROM notification_providers
+			WHERE kind='telegram' AND enabled=true`)
+		if err != nil {
+			a.Log.Warn("telegram long-poll query", "err", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(3 * time.Second):
+			}
+			continue
+		}
+		type prov struct{ id, token string }
+		var list []prov
+		for rows.Next() {
+			var id string
+			var enc []byte
+			if err := rows.Scan(&id, &enc); err != nil {
+				continue
+			}
+			tok, err := a.telegramTokenFromEnc(enc)
+			if err != nil || tok == "" {
+				continue
+			}
+			list = append(list, prov{id: id, token: tok})
+		}
+		rows.Close()
+		if len(list) == 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+		for _, p := range list {
+			if ctx.Err() != nil {
+				return
+			}
+			a.drainTelegramProvider(p.id, p.token, true, 25)
+		}
+	}
+}
+
+func (a *App) loadTelegramOffset(ctx context.Context, providerID string) int64 {
+	if v, ok := a.telegramOffset.Load(providerID); ok {
+		return v.(int64)
+	}
+	var off int64
+	_ = a.DB.QueryRow(ctx, `
+		SELECT update_offset FROM telegram_provider_state WHERE provider_id=$1`, providerID).Scan(&off)
+	if off > 0 {
+		a.telegramOffset.Store(providerID, off)
+	}
+	return off
+}
+
+func (a *App) saveTelegramOffset(ctx context.Context, providerID string, offset int64) {
+	a.telegramOffset.Store(providerID, offset)
+	_, _ = a.DB.Exec(ctx, `
+		INSERT INTO telegram_provider_state(provider_id, update_offset, updated_at)
+		VALUES($1::uuid, $2, now())
+		ON CONFLICT (provider_id) DO UPDATE
+		SET update_offset=EXCLUDED.update_offset, updated_at=now()`, providerID, offset)
 }
 
 func (a *App) telegramTokenFromEnc(enc []byte) (string, error) {
@@ -336,53 +441,54 @@ func (a *App) telegramTokenFromEnc(enc []byte) (string, error) {
 	return token, nil
 }
 
-func (a *App) drainTelegramProvider(providerID, token string, reply bool) {
+func (a *App) drainTelegramProvider(providerID, token string, reply bool, timeoutSec int) {
 	a.telegramPollMu.Lock()
 	defer a.telegramPollMu.Unlock()
-	var offset int64
-	if v, ok := a.telegramOffset.Load(providerID); ok {
-		offset = v.(int64)
+	ctx := context.Background()
+	offset := a.loadTelegramOffset(ctx, providerID)
+	updates, err := fetchTelegramUpdates(token, offset, timeoutSec)
+	if err != nil {
+		a.Log.Warn("telegram getUpdates failed", "provider_id", providerID, "err", err)
+		return
 	}
-	_, next := a.processTelegramUpdates(providerID, token, offset, reply)
+	_, next := a.handleTelegramUpdateBatch(providerID, token, updates, reply, offset)
 	if next > offset {
-		a.telegramOffset.Store(providerID, next)
+		a.saveTelegramOffset(ctx, providerID, next)
 	}
 }
 
 func (a *App) waitTelegramProbe(providerID, token, probeID string, timeout time.Duration) telegramProbeResult {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		a.telegramPollMu.Lock()
-		var offset int64
-		if v, ok := a.telegramOffset.Load(providerID); ok {
-			offset = v.(int64)
-		}
-		remain := time.Until(deadline)
-		to := 2
-		if remain < 2*time.Second {
-			to = 1
-		}
-		if remain < time.Second {
-			to = 0
-		}
-		updates, err := fetchTelegramUpdates(token, offset, to)
-		if err == nil {
-			_, next := a.handleTelegramUpdateBatch(providerID, token, updates, true, offset)
-			if next > offset {
-				a.telegramOffset.Store(providerID, next)
-			}
-		}
-		a.telegramPollMu.Unlock()
-
+		// Long-poll worker usually delivers the callback; just wait on the channel.
 		if v, ok := a.telegramProbes.Load(probeID); ok {
 			w := v.(*telegramProbeWaiter)
+			remain := time.Until(deadline)
+			if remain <= 0 {
+				break
+			}
+			wait := 500 * time.Millisecond
+			if remain < wait {
+				wait = remain
+			}
 			select {
 			case res := <-w.ch:
 				return res
-			default:
+			case <-time.After(wait):
 			}
+		} else {
+			time.Sleep(150 * time.Millisecond)
 		}
-		time.Sleep(150 * time.Millisecond)
+	}
+	// Last-chance short drain if long-poll is stuck.
+	a.drainTelegramProvider(providerID, token, true, 0)
+	if v, ok := a.telegramProbes.Load(probeID); ok {
+		w := v.(*telegramProbeWaiter)
+		select {
+		case res := <-w.ch:
+			return res
+		default:
+		}
 	}
 	return telegramProbeResult{OK: false, Status: "timeout", Message: "no response within 30s"}
 }

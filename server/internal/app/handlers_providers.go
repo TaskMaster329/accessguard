@@ -223,13 +223,10 @@ func (a *App) handleTelegramChats(w http.ResponseWriter, r *http.Request, ac *ad
 		writeErr(w, http.StatusBadRequest, "bot_token missing")
 		return
 	}
-	var offset int64
-	if v, ok := a.telegramOffset.Load(id); ok {
-		offset = v.(int64)
-	}
+	offset := a.loadTelegramOffset(r.Context(), id)
 	chats, next := a.processTelegramUpdates(id, token, offset, true)
 	if next > offset {
-		a.telegramOffset.Store(id, next)
+		a.saveTelegramOffset(r.Context(), id, next)
 	}
 	_, _ = a.DB.Exec(r.Context(), `
 		INSERT INTO audit_events(actor, action, object, source_ip, result, detail)

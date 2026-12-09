@@ -16,5 +16,10 @@ deploy/certs/openssl.cnf
 !deploy/certs/README.md
 *.log
 .DS_Store
+# local scratch / secrets (never commit)
+scripts/_*
+scripts/*.local.*
+**/_aio_token.txt
+**/*_token.txt
 server/go.sum.bak
 agent/go.sum.bak

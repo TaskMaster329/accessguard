@@ -96,10 +96,18 @@ EOF
   systemctl daemon-reload
 fi
 
-echo "==> Enrolling device (one-shot)"
-"$AGENT_BIN" -config "$CONFIG_FILE" -enroll
-grep -q '"device_id"' "$CONFIG_FILE" && ! grep -q '"device_id": ""' "$CONFIG_FILE" \
-  || die "enroll did not persist device_id"
+# Already enrolled (re-run / retry) — skip token exchange.
+if grep -q '"device_id": "' "$CONFIG_FILE" && ! grep -q '"device_id": ""' "$CONFIG_FILE"; then
+  echo "==> Already enrolled (device_id present) — skipping enroll"
+else
+  [[ -n "${AG_ENROLLMENT_TOKEN}" ]] || die "AG_ENROLLMENT_TOKEN empty"
+  echo "==> Enrolling device (one-shot)"
+  if ! "$AGENT_BIN" -config "$CONFIG_FILE" -enroll; then
+    die "enroll failed — token invalid/expired/used, or server unreachable. Generate a fresh token in UI → Devices → Enrollment"
+  fi
+  grep -q '"device_id"' "$CONFIG_FILE" && ! grep -q '"device_id": ""' "$CONFIG_FILE" \
+    || die "enroll did not persist device_id"
+fi
 
 systemctl enable --now accessguard-agent.service
 
