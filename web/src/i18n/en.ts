@@ -249,7 +249,7 @@ const en: Dictionary = {
     rolloutOk: 'Commands queued',
     outdated: 'outdated',
     upToDate: 'ok',
-    publishHint: 'publish-agent-release.sh on server host — no login; agents auto-update',
+    publishHint: 'publish-agent-release.sh → .deb in data/updates; agents dpkg -i on heartbeat',
   },
   errors: {
     unauthorized: 'Auth required',

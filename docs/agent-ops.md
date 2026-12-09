@@ -1,96 +1,99 @@
-# Агент: установка, привязка TG, обновление с сервера
+# Агент: .deb установка, TG-привязка, обновление
+
+Всё для Linux идёт через пакет **`accessguard-agent_*.deb`**.
 
 ## 0. Обновить сервер AccessGuard
 
-На хосте сервера (типично `/opt/accessguard`):
-
 ```bash
 cd /opt/accessguard
-sudo bash scripts/manual-update.sh   # или UI → Updates → Check → Apply
-# дождаться health
+sudo bash scripts/manual-update.sh   # ≥ v0.1.18
 ```
-
-Нужен релиз **≥ v0.1.17** (миграции `000004`, `000005`).
 
 ---
 
-## 1. Поставить / обновить агент на Linux-хосте
-
-### Первый раз
-
-В UI: Devices → создать → Enrollment token → на хосте:
+## 1. Поставить агент (.deb)
 
 ```bash
 sudo AG_SERVER_URL='https://YOUR_SERVER' \
      AG_ENROLLMENT_TOKEN='TOKEN' \
      AG_INSECURE_TLS='1' \
-     bash <(curl -fsSL https://raw.githubusercontent.com/TaskMaster329/accessguard/v0.1.17/scripts/install-agent-linux.sh)
+     AG_VERSION='0.1.18' \
+     bash <(curl -fsSL https://raw.githubusercontent.com/TaskMaster329/accessguard/v0.1.18/scripts/install-agent-linux.sh)
 ```
 
-Далее: UI → Approve устройства.
+Скрипт соберёт/установит `.deb` (`dpkg -i`), сделает enroll, включит systemd.
 
-### Уже установлен — ручной бинарь (если ещё нет пакета в Releases агента)
+Уже есть готовый deb:
 
 ```bash
-git clone --depth 1 --branch v0.1.17 https://github.com/TaskMaster329/accessguard.git /tmp/ag
-cd /tmp/ag/agent && go build -o accessguard-agent ./cmd/agent
-sudo install -m 0755 accessguard-agent /usr/local/bin/accessguard-agent
-sudo cp /tmp/ag/agent/linux/accessguard-agent.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl restart accessguard-agent
+sudo AG_DEB_FILE=/path/to/accessguard-agent_0.1.18_amd64.deb \
+     AG_SERVER_URL='...' AG_ENROLLMENT_TOKEN='...' AG_INSECURE_TLS=1 \
+     bash install-agent-linux.sh
 ```
+
+Или с GitHub Release asset:
+
+```bash
+sudo AG_DEB_URL='https://github.com/TaskMaster329/accessguard/releases/download/v0.1.18/accessguard-agent_0.1.18_amd64.deb' \
+     AG_SERVER_URL='...' AG_ENROLLMENT_TOKEN='...' AG_INSECURE_TLS=1 \
+     bash install-agent-linux.sh
+```
+
+Дальше: UI → **Approve** устройства.
 
 ---
 
-## 2. Проверка работы (без SSH)
+## 2. Проверка
 
 ```bash
-sudo systemctl status accessguard-agent --no-pager
+systemctl status accessguard-agent --no-pager
+dpkg -l accessguard-agent
 ls -l /var/run/accessguard/agent.sock
 
-sudo /usr/local/bin/accessguard-agent -config /etc/accessguard/agent.json \
+sudo /usr/bin/accessguard-agent -config /etc/accessguard/agent.json \
   -test-login -username "$USER" -auth-type linux_ssh
 ```
 
-В UI → Approvals (или Telegram) → **Approve** → в терминале `status=APPROVED`.
-
-Реальный вход: новый `ssh` (текущую сессию не закрывать).
+Approve в UI/Telegram → `status=APPROVED`.
 
 ---
 
-## 3. Привязка локального пользователя → Telegram
+## 3. Привязка host user → Telegram
 
-1. Users → создать пользователя, указать `telegram_chat_id`.
-2. Дождаться heartbeat (~1 мин) — на Device появятся **Пользователи хоста** (`root` + локальные).
-3. Device → для `root` / своего login выбрать AccessGuard user → **Привязать**.
-4. Повторить `-test-login` / SSH — уведомление уйдёт в привязанный TG.
+1. Users → user с `telegram_chat_id`
+2. Device → **Пользователи хоста** → Привязать
+3. Повтор `-test-login` / SSH
 
 ---
 
-## 4. Обновление агентов **с сервера** (без Admin-логина)
+## 4. Обновление агентов с сервера (через .deb, без Admin login)
 
 На хосте AccessGuard:
 
 ```bash
 cd /opt/accessguard
 sudo AG_INSTALL_DIR=/opt/accessguard \
-     bash scripts/publish-agent-release.sh 0.1.17 linux
+     bash scripts/publish-agent-release.sh 0.1.18 linux
 ```
 
-Скрипт сам: собирает бинарь → `data/updates/` → пишет запись в Postgres (docker compose).  
-**Логин в UI не нужен.** Агенты сами подтянут пакет на ближайшем heartbeat (~1 мин).
+Скрипт: `build-agent-deb.sh` → `data/updates/*.deb` → запись в Postgres.  
+Агенты на heartbeat скачивают `.deb` и делают **`dpkg -i`** сами.
 
-Кнопка «Обновить устаревшие» в UI опциональна (форс); обычный путь — просто publish.
+Сборка только deb локально:
+
+```bash
+bash scripts/build-agent-deb.sh 0.1.18
+# → dist/accessguard-agent_0.1.18_amd64.deb
+```
 
 ---
 
-## 5. Что смотреть если не работает
+## Файлы пакета
 
-| Симптом | Куда смотреть |
-|---------|----------------|
-| нет socket | `journalctl -u accessguard-agent -n 80` |
-| device not approved | UI Approve |
-| нет host users | heartbeat; версия агента ≥ 0.1.16 |
-| нет TG | binding + chat_id у user |
-| rollout queued=0 | нет пакета в agent-releases или уже актуальная версия |
-| update fail write | unit должен иметь `ReadWritePaths=... /usr/local/bin` |
+| Путь | Назначение |
+|------|------------|
+| `/usr/bin/accessguard-agent` | бинарь |
+| `/etc/accessguard/agent.json` | конфиг |
+| `/var/lib/accessguard/` | state / pending.deb |
+| `/lib/systemd/system/accessguard-agent.service` | unit |
+| `/lib/.../security/pam_accessguard.so` | PAM |

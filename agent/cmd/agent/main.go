@@ -33,7 +33,7 @@ func main() {
 	}
 	cfg.ConfigPath = *cfgPath
 	if cfg.AgentVersion == "" {
-		cfg.AgentVersion = "0.1.17"
+		cfg.AgentVersion = "0.1.18"
 	}
 	if cfg.OSFamily == "" {
 		if runtime.GOOS == "windows" {
@@ -43,7 +43,7 @@ func main() {
 		}
 	}
 	if cfg.StateDir == "" {
-		cfg.StateDir = filepath.Dir(*cfgPath)
+		cfg.StateDir = defaultStateDir()
 	}
 
 	client, err := agentcore.NewClient(cfg)
@@ -195,6 +195,13 @@ func defaultConfigPath() string {
 		return `C:\ProgramData\AccessGuard\agent.json`
 	}
 	return "/etc/accessguard/agent.json"
+}
+
+func defaultStateDir() string {
+	if runtime.GOOS == "windows" {
+		return `C:\ProgramData\AccessGuard`
+	}
+	return "/var/lib/accessguard"
 }
 
 func defaultAuthType() string {

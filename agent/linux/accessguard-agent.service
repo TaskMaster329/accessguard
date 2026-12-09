@@ -6,14 +6,15 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/accessguard-agent -config /etc/accessguard/agent.json
+ExecStart=/usr/bin/accessguard-agent -config /etc/accessguard/agent.json
 Restart=always
 RestartSec=3
 User=root
 # Socket + state
 RuntimeDirectory=accessguard
 RuntimeDirectoryMode=0750
-ReadWritePaths=/etc/accessguard /usr/local/bin
+StateDirectory=accessguard
+ReadWritePaths=/etc/accessguard /var/lib/accessguard /usr/bin /var/lib/dpkg
 # Optional Break-Glass username (override via drop-in):
 # Environment=ACCESSGUARD_BREAKGLASS_USER=ag-breakglass
 NoNewPrivileges=true

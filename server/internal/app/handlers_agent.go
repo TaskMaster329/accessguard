@@ -395,6 +395,7 @@ func (a *App) handleAgentUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		"checksum_sha256":  sum,
 		"signature_b64":    sig,
 		"min_server":       minS,
+		"file_path":        path,
 	})
 }
 

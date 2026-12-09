@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Install AccessGuard agent (+ optional PAM) on Ubuntu/Debian.
+# Install AccessGuard agent from .deb on Ubuntu/Debian.
 #
-# Example:
 #   sudo AG_SERVER_URL='https://accessguard.example.local' \
 #        AG_ENROLLMENT_TOKEN='...' \
 #        AG_INSECURE_TLS=1 \
@@ -11,7 +10,6 @@ set -euo pipefail
 need_root() {
   [[ "${EUID}" -eq 0 ]] || { echo "Run as root: sudo bash $0" >&2; exit 1; }
 }
-
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 AG_SERVER_URL="${AG_SERVER_URL:?set AG_SERVER_URL}"
@@ -20,46 +18,58 @@ AG_INSECURE_TLS="${AG_INSECURE_TLS:-0}"
 AG_CA_BUNDLE="${AG_CA_BUNDLE:-}"
 AG_PROXY_URL="${AG_PROXY_URL:-}"
 AG_BREAKGLASS_USER="${AG_BREAKGLASS_USER:-}"
-AG_INSTALL_PAM="${AG_INSTALL_PAM:-1}"
-AG_PAM_SSHD="${AG_PAM_SSHD:-1}"
+AG_VERSION="${AG_VERSION:-0.1.18}"
 AG_REPO_URL="${AG_REPO_URL:-https://github.com/TaskMaster329/accessguard.git}"
-AG_REPO_REF="${AG_REPO_REF:-main}"
+AG_REPO_REF="${AG_REPO_REF:-v${AG_VERSION}}"
 AG_REPO_DIR="${AG_REPO_DIR:-}"
-AGENT_BIN="/usr/local/bin/accessguard-agent"
+AG_DEB_URL="${AG_DEB_URL:-}"
 CONFIG_DIR="/etc/accessguard"
 CONFIG_FILE="${CONFIG_DIR}/agent.json"
-UNIT_DST="/etc/systemd/system/accessguard-agent.service"
+AGENT_BIN="/usr/bin/accessguard-agent"
 
 need_root
-
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y ca-certificates curl git golang-go build-essential libpam0g-dev
+apt-get install -y ca-certificates curl
 
-if [[ -z "$AG_REPO_DIR" ]]; then
-  AG_REPO_DIR="$(mktemp -d /tmp/accessguard-src.XXXXXX)"
-  git clone --depth 1 --branch "$AG_REPO_REF" "$AG_REPO_URL" "$AG_REPO_DIR"
-  CLEAN_REPO=1
+TMP="$(mktemp -d /tmp/accessguard-install.XXXXXX)"
+trap 'rm -rf "$TMP"' EXIT
+
+install_deb() {
+  local deb="$1"
+  [[ -f "$deb" ]] || die "deb missing: $deb"
+  echo "==> dpkg -i $(basename "$deb")"
+  dpkg -i "$deb" || apt-get install -yf
+  dpkg -i "$deb"
+}
+
+if [[ -n "$AG_DEB_URL" ]]; then
+  echo "==> Download deb: $AG_DEB_URL"
+  curl -fsSL "$AG_DEB_URL" -o "$TMP/accessguard-agent.deb"
+  install_deb "$TMP/accessguard-agent.deb"
+elif [[ -n "${AG_DEB_FILE:-}" ]]; then
+  install_deb "$AG_DEB_FILE"
 else
-  CLEAN_REPO=0
-  [[ -d "$AG_REPO_DIR/agent" ]] || die "AG_REPO_DIR missing agent/: $AG_REPO_DIR"
+  # Build .deb from sources (needs go + dpkg-deb + pam headers)
+  apt-get install -y git golang-go build-essential libpam0g-dev dpkg-dev
+  if [[ -z "$AG_REPO_DIR" ]]; then
+    AG_REPO_DIR="$(mktemp -d /tmp/accessguard-src.XXXXXX)"
+    git clone --depth 1 --branch "$AG_REPO_REF" "$AG_REPO_URL" "$AG_REPO_DIR" \
+      || git clone --depth 1 --branch main "$AG_REPO_URL" "$AG_REPO_DIR"
+  fi
+  OUT_DIR="$TMP" bash "$AG_REPO_DIR/scripts/build-agent-deb.sh" "$AG_VERSION"
+  install_deb "$TMP/accessguard-agent_${AG_VERSION}_amd64.deb"
 fi
 
-echo "==> Building agent"
-(
-  cd "$AG_REPO_DIR/agent"
-  go build -o accessguard-agent ./cmd/agent
-  install -m 0755 accessguard-agent "$AGENT_BIN"
-)
-
-mkdir -p "$CONFIG_DIR" /var/run/accessguard
-chmod 0750 "$CONFIG_DIR"
+[[ -x "$AGENT_BIN" ]] || die "agent binary missing after dpkg: $AGENT_BIN"
 
 INSECURE=false
 if [[ "$AG_INSECURE_TLS" == "1" || "$AG_INSECURE_TLS" == "true" ]]; then
   INSECURE=true
 fi
 
+mkdir -p "$CONFIG_DIR" /var/lib/accessguard
+chmod 0750 "$CONFIG_DIR" /var/lib/accessguard
 umask 077
 cat >"$CONFIG_FILE" <<EOF
 {
@@ -69,84 +79,33 @@ cat >"$CONFIG_FILE" <<EOF
   "enrollment_token": "${AG_ENROLLMENT_TOKEN}",
   "device_id": "",
   "device_token": "",
-  "state_dir": "${CONFIG_DIR}",
-  "agent_version": "0.1.17",
+  "state_dir": "/var/lib/accessguard",
+  "agent_version": "${AG_VERSION}",
   "os_family": "linux",
   "insecure_tls": ${INSECURE}
 }
 EOF
 chmod 0600 "$CONFIG_FILE"
 
-echo "==> Enrolling device (one-shot)"
-"$AGENT_BIN" -config "$CONFIG_FILE" -enroll
-# -enroll must exit after writing device_id/device_token into config
-grep -q '"device_id": "' "$CONFIG_FILE" && grep -vq '"device_id": ""' "$CONFIG_FILE" \
-  || die "enroll did not persist device_id into ${CONFIG_FILE}"
-
-install -m 0644 "$AG_REPO_DIR/agent/linux/accessguard-agent.service" "$UNIT_DST"
 if [[ -n "$AG_BREAKGLASS_USER" ]]; then
   mkdir -p /etc/systemd/system/accessguard-agent.service.d
   cat >/etc/systemd/system/accessguard-agent.service.d/breakglass.conf <<EOF
 [Service]
 Environment=ACCESSGUARD_BREAKGLASS_USER=${AG_BREAKGLASS_USER}
 EOF
+  systemctl daemon-reload
 fi
 
-systemctl daemon-reload
+echo "==> Enrolling device (one-shot)"
+"$AGENT_BIN" -config "$CONFIG_FILE" -enroll
+grep -q '"device_id"' "$CONFIG_FILE" && ! grep -q '"device_id": ""' "$CONFIG_FILE" \
+  || die "enroll did not persist device_id"
+
 systemctl enable --now accessguard-agent.service
 
-if [[ "$AG_INSTALL_PAM" == "1" ]]; then
-  echo "==> Building PAM module"
-  (
-    cd "$AG_REPO_DIR/integrations/linux-pam"
-    make clean >/dev/null 2>&1 || true
-    make
-    make install
-  )
-  if [[ "$AG_PAM_SSHD" == "1" && -f /etc/pam.d/sshd ]]; then
-    if ! grep -q 'pam_accessguard.so' /etc/pam.d/sshd; then
-      cp -a /etc/pam.d/sshd "/etc/pam.d/sshd.accessguard.bak.$(date +%s)"
-      # Insert after first pam_unix/pam_sss auth line if present, else append.
-      if grep -qE '^auth\s+.*pam_(unix|sss)\.so' /etc/pam.d/sshd; then
-        awk '
-          BEGIN{done=0}
-          {
-            print
-            if (!done && $0 ~ /^auth[[:space:]]+.*pam_(unix|sss)\.so/) {
-              print "auth     required pam_accessguard.so auth_type=linux_ssh"
-              done=1
-            }
-          }
-          END{
-            if (!done) print "auth     required pam_accessguard.so auth_type=linux_ssh"
-          }
-        ' /etc/pam.d/sshd > /etc/pam.d/sshd.accessguard.new
-        mv /etc/pam.d/sshd.accessguard.new /etc/pam.d/sshd
-      else
-        printf '\nauth     required pam_accessguard.so auth_type=linux_ssh\n' >> /etc/pam.d/sshd
-      fi
-      if ! grep -qE '^account[[:space:]]+.*pam_accessguard\.so' /etc/pam.d/sshd; then
-        printf 'account  required pam_accessguard.so\n' >> /etc/pam.d/sshd
-      fi
-      echo "PAM sshd updated (backup in /etc/pam.d/sshd.accessguard.bak.*)"
-      systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
-    else
-      echo "PAM sshd already contains pam_accessguard.so — left unchanged"
-    fi
-  fi
-fi
-
-if [[ "$CLEAN_REPO" == "1" ]]; then
-  rm -rf "$AG_REPO_DIR"
-fi
-
 echo
-echo "OK: agent installed and enrolled."
-echo "Flow:"
-echo "  1) Admin UI → Devices → Approve this device"
-echo "  2) systemctl status accessguard-agent  (socket /var/run/accessguard/agent.sock)"
-echo "  3) Optional dry-run without SSH:"
-echo "       sudo $AGENT_BIN -config $CONFIG_FILE -test-login -username YOUR_USER -auth-type linux_ssh"
-echo "     → Approve in UI/Telegram within ~120s"
-echo "  4) Test a NEW ssh session (keep this session open)"
+echo "OK: accessguard-agent ${AG_VERSION} installed via deb."
+echo "  1) UI → Devices → Approve"
+echo "  2) systemctl status accessguard-agent"
+echo "  3) $AGENT_BIN -config $CONFIG_FILE -test-login -username YOUR_USER -auth-type linux_ssh"
 echo "Config: ${CONFIG_FILE}"

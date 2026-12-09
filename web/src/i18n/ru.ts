@@ -247,7 +247,7 @@ const ru = {
     rolloutOk: 'Команды поставлены в очередь',
     outdated: 'устарел',
     upToDate: 'ок',
-    publishHint: 'Пакет: publish-agent-release.sh на сервере — без логина; агенты обновятся сами',
+    publishHint: 'publish-agent-release.sh → .deb в data/updates; агенты ставят через dpkg сами',
   },
   errors: {
     unauthorized: 'Нужна авторизация',

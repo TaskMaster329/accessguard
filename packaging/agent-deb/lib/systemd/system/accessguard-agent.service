@@ -1,0 +1,24 @@
+[Unit]
+Description=AccessGuard Agent
+Documentation=https://github.com/TaskMaster329/accessguard/blob/main/docs/linux-agent.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/accessguard-agent -config /etc/accessguard/agent.json
+Restart=always
+RestartSec=3
+User=root
+RuntimeDirectory=accessguard
+RuntimeDirectoryMode=0750
+StateDirectory=accessguard
+# Allow dpkg self-update of this package
+ReadWritePaths=/etc/accessguard /var/lib/accessguard /usr/bin /var/lib/dpkg /var/cache/apt
+# Optional Break-Glass:
+# Environment=ACCESSGUARD_BREAKGLASS_USER=ag-breakglass
+NoNewPrivileges=false
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

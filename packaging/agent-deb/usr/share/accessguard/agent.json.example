@@ -1,0 +1,12 @@
+{
+  "server_url": "https://accessguard.example.local",
+  "ca_bundle": "",
+  "proxy_url": "",
+  "enrollment_token": "",
+  "device_id": "",
+  "device_token": "",
+  "state_dir": "/var/lib/accessguard",
+  "agent_version": "__VERSION__",
+  "os_family": "linux",
+  "insecure_tls": false
+}

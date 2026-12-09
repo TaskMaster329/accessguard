@@ -176,11 +176,18 @@ func (c *Client) CheckUpdate(ctx context.Context) (map[string]any, error) {
 	return resp, err
 }
 
-// FetchReleaseMeta returns checksum for a specific version (used by forced update).
-func (c *Client) FetchReleaseMeta(ctx context.Context, version string) (checksum string, err error) {
+// CheckUpdateWant returns metadata for a specific version.
+func (c *Client) CheckUpdateWant(ctx context.Context, version string) (map[string]any, error) {
 	var resp map[string]any
 	path := "/api/v1/agent/updates/check?current=__force__&want=" + url.QueryEscape(version)
-	if err := c.do(ctx, http.MethodGet, path, nil, &resp, true); err != nil {
+	err := c.do(ctx, http.MethodGet, path, nil, &resp, true)
+	return resp, err
+}
+
+// FetchReleaseMeta returns checksum for a specific version (used by forced update).
+func (c *Client) FetchReleaseMeta(ctx context.Context, version string) (checksum string, err error) {
+	resp, err := c.CheckUpdateWant(ctx, version)
+	if err != nil {
 		return "", err
 	}
 	sum, _ := resp["checksum_sha256"].(string)

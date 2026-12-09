@@ -1,0 +1,11 @@
+Package: accessguard-agent
+Version: __VERSION__
+Section: admin
+Priority: optional
+Architecture: amd64
+Depends: ca-certificates, libc6, libpam0g
+Maintainer: AccessGuard <accessguard@local>
+Description: AccessGuard host agent (Fail Closed login approval)
+ AccessGuard agent with systemd service and optional PAM module.
+ Provides IPC socket for pam_accessguard and talks to the central server.
+Homepage: https://github.com/TaskMaster329/accessguard

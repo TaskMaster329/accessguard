@@ -26,11 +26,13 @@ sudo chown -R 65534:65534 /opt/accessguard/data /opt/accessguard/backups
 sudo chmod 0775 /opt/accessguard/data /opt/accessguard/backups
 ```
 
-## Agent packages (server-side rollout)
+## Agent packages (.deb)
 
-1. On AccessGuard host: `scripts/publish-agent-release.sh <version> linux|windows`
-2. UI → Updates → fleet table → **Update outdated** (queues `device_commands.update`)
-3. Agent heartbeat: download → SHA-256 verify → replace binary → exit → systemd restart
+1. On AccessGuard host: `scripts/publish-agent-release.sh <version> linux`
+2. Builds `accessguard-agent_VERSION_amd64.deb` → `data/updates/` → DB register (no Admin login)
+3. Agents on heartbeat: download `.deb` → `dpkg -i` → systemd restart
+
+Install on hosts: `scripts/install-agent-linux.sh` (always via deb).
 
 See [agent-ops.md](agent-ops.md).
 

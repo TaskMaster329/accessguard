@@ -1,0 +1,37 @@
+#!/bin/sh
+set -e
+CONFIG=/etc/accessguard/agent.json
+EXAMPLE=/usr/share/accessguard/agent.json.example
+
+mkdir -p /etc/accessguard /var/lib/accessguard /var/run/accessguard
+chmod 0750 /etc/accessguard /var/lib/accessguard
+
+if [ ! -f "$CONFIG" ] && [ -f "$EXAMPLE" ]; then
+  cp "$EXAMPLE" "$CONFIG"
+  chmod 0600 "$CONFIG"
+fi
+
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload || true
+  systemctl enable accessguard-agent.service >/dev/null 2>&1 || true
+  # Do not force start on first install without config/enroll — restart if already enabled/active or config has device_id
+  if systemctl is-enabled accessguard-agent.service >/dev/null 2>&1; then
+    systemctl restart accessguard-agent.service >/dev/null 2>&1 || systemctl start accessguard-agent.service >/dev/null 2>&1 || true
+  fi
+fi
+
+# Drop PAM into sshd once (non-destructive if already present)
+PAM_SO=""
+if [ -f /lib/x86_64-linux-gnu/security/pam_accessguard.so ]; then
+  PAM_SO=/lib/x86_64-linux-gnu/security/pam_accessguard.so
+elif [ -f /lib/security/pam_accessguard.so ]; then
+  PAM_SO=/lib/security/pam_accessguard.so
+fi
+if [ -n "$PAM_SO" ] && [ -f /etc/pam.d/sshd ]; then
+  if ! grep -q 'pam_accessguard.so' /etc/pam.d/sshd 2>/dev/null; then
+    cp -a /etc/pam.d/sshd "/etc/pam.d/sshd.accessguard.bak.$(date +%s)" 2>/dev/null || true
+    printf '\nauth     required pam_accessguard.so auth_type=linux_ssh\naccount  required pam_accessguard.so\n' >> /etc/pam.d/sshd
+  fi
+fi
+
+exit 0
