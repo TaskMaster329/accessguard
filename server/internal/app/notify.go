@@ -53,8 +53,13 @@ func (a *App) dispatchNotifications(ctx context.Context, requestID uuid.UUID, us
 
 	approveTok, _ := a.createActionToken(ctx, requestID, "APPROVED")
 	denyTok, _ := a.createActionToken(ctx, requestID, "DENIED")
-	msg := fmt.Sprintf("AccessGuard: login request\nUser: %s\\%s\nDevice: %s\nType: %s\nIP: %s\nApprove token: %s\nDeny token: %s",
-		domain, username, deviceName, authType, sourceIP, approveTok, denyTok)
+	who := username
+	if domain != "" {
+		who = domain + `\` + username
+	}
+	msg := fmt.Sprintf("AccessGuard: login request\nUser: %s\nDevice: %s\nType: %s\nIP: %s",
+		who, deviceName, authType, sourceIP)
+	smtpMsg := msg + fmt.Sprintf("\nApprove token: %s\nDeny token: %s", approveTok, denyTok)
 
 	send := func(c ch) string {
 		plain, err := crypto.Decrypt(a.MasterKey, c.configEnc)
@@ -65,9 +70,9 @@ func (a *App) dispatchNotifications(ctx context.Context, requestID uuid.UUID, us
 		_ = json.Unmarshal(plain, &cfg)
 		switch c.kind {
 		case "telegram":
-			return sendTelegram(cfg, c.address, msg, a.Log)
+			return sendTelegramApproval(cfg, c.address, msg, approveTok, denyTok, a.Log)
 		case "smtp":
-			return sendSMTP(cfg, c.address, msg)
+			return sendSMTP(cfg, c.address, smtpMsg)
 		default:
 			return "ProviderUnavailable"
 		}

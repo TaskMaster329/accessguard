@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/accessguard/accessguard/server/internal/crypto"
+	"github.com/google/uuid"
 )
 
 type telegramChatHit struct {
@@ -197,11 +198,10 @@ func (a *App) routeTelegramCallback(token string, u telegramUpdate) {
 	if cq == nil || cq.Data == "" {
 		return
 	}
-	parts := strings.Split(cq.Data, ":")
-	if len(parts) != 3 || parts[0] != "agp" {
+	parts := strings.SplitN(cq.Data, ":", 3)
+	if len(parts) != 3 {
 		return
 	}
-	probeID, action := parts[1], parts[2]
 	chatID := ""
 	if cq.Message != nil {
 		chatID = strconv.FormatInt(cq.Message.Chat.ID, 10)
@@ -210,30 +210,79 @@ func (a *App) routeTelegramCallback(token string, u telegramUpdate) {
 		chatID = strconv.FormatInt(cq.From.ID, 10)
 	}
 
-	_ = answerTelegramCallback(token, cq.ID, "OK")
-	if cq.Message != nil {
-		text := "✅ AccessGuard: OK"
-		if action != "ok" {
-			text = "❌ AccessGuard: FAIL"
+	switch parts[0] {
+	case "agp":
+		probeID, action := parts[1], parts[2]
+		_ = answerTelegramCallback(token, cq.ID, "OK")
+		if cq.Message != nil {
+			text := "✅ AccessGuard: OK"
+			if action != "ok" {
+				text = "❌ AccessGuard: FAIL"
+			}
+			_ = editTelegramMessage(token, chatID, cq.Message.MessageID, text)
 		}
-		_ = editTelegramMessage(token, chatID, cq.Message.MessageID, text)
+		if v, ok := a.telegramProbes.Load(probeID); ok {
+			w := v.(*telegramProbeWaiter)
+			res := telegramProbeResult{
+				OK:       true,
+				Status:   "answered",
+				Action:   action,
+				ChatID:   chatID,
+				Username: cq.From.Username,
+				Message:  "button:" + action,
+			}
+			select {
+			case w.ch <- res:
+			default:
+			}
+		}
+	case "aga":
+		// aga:A:<token> / aga:D:<token>
+		decision := "APPROVED"
+		label := "✅ APPROVED"
+		if parts[1] == "D" {
+			decision = "DENIED"
+			label = "❌ DENIED"
+		}
+		actionTok := parts[2]
+		ok := a.consumeTelegramActionToken(context.Background(), actionTok, decision)
+		if ok {
+			_ = answerTelegramCallback(token, cq.ID, label)
+			if cq.Message != nil {
+				_ = editTelegramMessage(token, chatID, cq.Message.MessageID, "AccessGuard: "+label)
+			}
+		} else {
+			_ = answerTelegramCallback(token, cq.ID, "expired / already used")
+			if cq.Message != nil {
+				_ = editTelegramMessage(token, chatID, cq.Message.MessageID, "AccessGuard: token expired or already used")
+			}
+		}
 	}
+}
 
-	if v, ok := a.telegramProbes.Load(probeID); ok {
-		w := v.(*telegramProbeWaiter)
-		res := telegramProbeResult{
-			OK:       true, // round-trip succeeded; Action is the pressed button
-			Status:   "answered",
-			Action:   action,
-			ChatID:   chatID,
-			Username: cq.From.Username,
-			Message:  "button:" + action,
-		}
-		select {
-		case w.ch <- res:
-		default:
-		}
+func (a *App) consumeTelegramActionToken(ctx context.Context, rawToken, decision string) bool {
+	var requestID uuid.UUID
+	var tokenID uuid.UUID
+	var exp time.Time
+	var consumed *time.Time
+	err := a.DB.QueryRow(ctx, `
+		SELECT id, request_id, expires_at, consumed_at
+		FROM approval_action_tokens
+		WHERE token_hash=$1 AND decision=$2`, crypto.SHA256Hex(rawToken), decision).
+		Scan(&tokenID, &requestID, &exp, &consumed)
+	if err != nil || consumed != nil || time.Now().After(exp) {
+		return false
 	}
+	tag, err := a.DB.Exec(ctx, `
+		UPDATE approval_action_tokens SET consumed_at=now() WHERE id=$1 AND consumed_at IS NULL`, tokenID)
+	if err != nil || tag.RowsAffected() == 0 {
+		return false
+	}
+	if err := a.Decide(ctx, requestID.String(), decision, "user", "telegram", "inline_button"); err != nil {
+		a.Log.Warn("telegram approve decide failed", "request_id", requestID.String(), "err", err)
+		return false
+	}
+	return true
 }
 
 func isChatIDCommand(text string) bool {
@@ -344,6 +393,28 @@ func sendTelegram(cfg map[string]any, chatID, text string, log *slog.Logger) str
 		return "ProviderUnavailable"
 	}
 	return sendTelegramPayload(token, map[string]any{"chat_id": chatID, "text": text}, log)
+}
+
+// sendTelegramApproval sends login request with Approve / Deny inline buttons.
+// callback_data: aga:A:<token> / aga:D:<token> (≤64 bytes).
+func sendTelegramApproval(cfg map[string]any, chatID, text, approveTok, denyTok string, log *slog.Logger) string {
+	token, _ := cfg["bot_token"].(string)
+	if token == "" {
+		return "ProviderUnavailable"
+	}
+	payload := map[string]any{
+		"chat_id": chatID,
+		"text":    text,
+		"reply_markup": map[string]any{
+			"inline_keyboard": [][]map[string]string{
+				{
+					{"text": "✅ Approve", "callback_data": "aga:A:" + approveTok},
+					{"text": "❌ Deny", "callback_data": "aga:D:" + denyTok},
+				},
+			},
+		},
+	}
+	return sendTelegramPayload(token, payload, log)
 }
 
 func sendTelegramProbe(token, chatID, probeID string, log *slog.Logger) (messageID int64, status string) {
